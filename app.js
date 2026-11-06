@@ -341,7 +341,7 @@ function renderLangPickScreen() {
   return `
     <main class="screen" data-screen="lang">
       <div class="lang-hero">
-        <div class="logo-tile">💰</div>
+        <div class="logo-tile"><img src="./icons/icon-192.png" alt="" width="72" height="72"></div>
         <div style="font-size:25px; font-weight:800; line-height:1.25;">Choose language</div>
         <div style="font-size:21px; font-weight:700; color:var(--ink-soft);">भाषा चुनें</div>
         <div style="font-size:18px; font-weight:600; color:var(--ink-muted);">Bhasha chunein</div>
