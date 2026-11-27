@@ -42,6 +42,24 @@ import {
   buyPro,
   lastPriceLookup
 } from './lib/billing.js';
+import { rateNudgeDue } from './lib/nudges.js';
+import { APP_VERSION, feedbackHref, FEEDBACK_EMAIL, whatsNewAction } from './lib/whatsnew.js';
+import { buildShareCardModel, drawShareCardToCanvas, shareOrDownloadCard } from './lib/share-card.js';
+import { loadBrandMark } from './lib/canvas-share.js';
+import { trackPaymentMarked } from './lib/pulse-track.js';
+import {
+  canNotify,
+  reminderSwitchVisible,
+  buildDigestSnapshot,
+  buildDigestText,
+  writeDigestSnapshot,
+  registerPeriodicDigest,
+  unregisterPeriodicDigest,
+  scheduleInAppReminder,
+  showReminderNotification
+} from './lib/notify.js';
+
+const PLAY_LISTING_URL = 'https://play.google.com/store/apps/details?id=com.sakredstudio.chanda';
 
 const WHATSAPP_SVG = `<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.149-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.148-.669-1.611-.916-2.207-.242-.579-.487-.5-.669-.51l-.57-.01c-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.71.306 1.263.489 1.694.625.712.227 1.36.195 1.872.118.571-.085 1.758-.719 2.006-1.413.247-.694.247-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893A11.821 11.821 0 0020.885 3.488"/></svg>`;
 
@@ -97,8 +115,185 @@ export const appContext = {
   addPeopleOpen: false,
   addDraft: { name: '', phone: '', people: [], message: '' },
   confirm: null,
+  inPlayApp: false, // running inside the Play-installed app (TWA), not a browser tab
+  whatsNewVisible: false, // one "what's new" line, once per version (lib/whatsnew.js)
+  shareCard: null, // { collectionId, includeNames, notice } while the progress-picture sheet is open
+  notifyCap: null, // canNotify() result; the reminder switch shows only when it can work
+  reminderPeriodicOk: false, // Periodic Background Sync registration succeeded
   ready: false
 };
+
+/**
+ * Inside the Play-installed app (TWA) the first page load has an android-app:// referrer. Kept in
+ * sessionStorage so a reload in the same session still knows; Play Billing being available also proves it.
+ * Copied from Bonrapi (kilat/app/app.js detectPlayApp), product polish 2026-11-25.
+ */
+function detectPlayApp() {
+  try {
+    const ref = typeof document !== 'undefined' ? String(document.referrer || '') : '';
+    if (ref.startsWith('android-app://com.sakredstudio.chanda')) {
+      sessionStorage.setItem('chanda.inPlayApp', '1');
+      return true;
+    }
+    return sessionStorage.getItem('chanda.inPlayApp') === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** One plain rating card on the home list (Play app only, after real use). See lib/nudges.js. */
+function renderRateCard(lang) {
+  if (!rateNudgeDue(appContext.state, new Date(), { inPlayApp: appContext.inPlayApp })) return '';
+  return `
+    <div class="rate-card" role="note">
+      <div class="rate-card__title">⭐ ${t(lang, 'rateCardTitle')}</div>
+      <div class="rate-card__body">${t(lang, 'rateCardBody')}</div>
+      <div class="rate-card__actions">
+        <a class="rate-card__cta" data-action="rate-now" href="${PLAY_LISTING_URL}" target="_blank" rel="noopener">${t(lang, 'rateCardCta')}</a>
+        <button type="button" class="rate-card__later" data-action="rate-later">${t(lang, 'rateCardLater')}</button>
+      </div>
+    </div>`;
+}
+
+/** One dismissible "what's new" line, shown once per version to returning users (lib/whatsnew.js). */
+function renderWhatsNew(lang) {
+  if (!appContext.whatsNewVisible) return '';
+  const line = reminderSwitchVisible(appContext.notifyCap) ? 'whatsNewLine' : 'whatsNewLineNoReminder';
+  return `
+    <div class="rate-card" role="note" data-whats-new>
+      <div class="rate-card__title">${t(lang, 'whatsNewTitle', { version: APP_VERSION })}</div>
+      <div class="rate-card__body">${t(lang, line)}</div>
+      <div class="rate-card__actions">
+        <button type="button" class="rate-card__later" data-action="whats-new-dismiss">${t(lang, 'whatsNewDismiss')}</button>
+      </div>
+    </div>`;
+}
+
+/** Progress-picture sheet: preview + "Include names" (off by default) + Share. See lib/share-card.js. */
+function renderShareCardSheet(col, lang) {
+  const sc = appContext.shareCard;
+  if (!sc || sc.collectionId !== col.id) return '';
+  return `
+    <div class="scrim" data-action="close-share-card">
+      <div class="bottom-sheet" onclick="event.stopPropagation()">
+        <div class="sheet-handle"></div>
+        <div style="font-size:20px; font-weight:800; margin-bottom:10px;">${t(lang, 'shareCardSheetTitle')}</div>
+        <canvas id="share-card-canvas" width="1080" height="1080" style="width:100%; max-width:340px; aspect-ratio:1/1; display:block; margin:0 auto 12px; border-radius:16px; border:1px solid var(--card-border);" aria-label="${t(lang, 'shareCardSheetTitle')}"></canvas>
+        <p style="margin:0 0 10px; font-size:14px; color:var(--ink-soft); font-weight:600; line-height:1.45;">${t(lang, 'shareCardPrivacy')}</p>
+        <label style="display:flex; align-items:center; gap:10px; min-height:44px; font-size:16px; font-weight:700;">
+          <input type="checkbox" data-action="share-card-names" ${sc.includeNames ? 'checked' : ''} style="width:22px; height:22px;" />
+          <span>${t(lang, 'shareCardIncludeNames')}</span>
+        </label>
+        ${sc.notice ? `<div style="font-size:14px; color:var(--green-deep); font-weight:700; margin:6px 0;">${escapeHtml(sc.notice)}</div>` : ''}
+        <button type="button" class="btn-wa" data-action="share-card-send" data-id="${escapeHtml(col.id)}" style="margin-top:8px;">
+          ${WHATSAPP_SVG}<span>${t(lang, 'shareCardShare')}</span>
+        </button>
+        <button type="button" class="btn-secondary" data-action="close-share-card" style="margin-top:10px;">${t(lang, 'cancel')}</button>
+      </div>
+    </div>`;
+}
+
+function shareCardModelFor(col) {
+  const lang = getLang();
+  return buildShareCardModel(col, {
+    tr: (key, vars) => t(lang, key, vars),
+    includeNames: Boolean(appContext.shareCard && appContext.shareCard.includeNames)
+  });
+}
+
+/** Draw the preview into the open sheet (after fonts and the icon load). */
+async function paintShareCardPreview() {
+  const sc = appContext.shareCard;
+  const canvas = typeof document !== 'undefined' ? document.getElementById('share-card-canvas') : null;
+  if (!sc || !canvas) return;
+  const col = (appContext.state.collections || []).find((c) => c.id === sc.collectionId);
+  if (!col) return;
+  const model = shareCardModelFor(col);
+  drawShareCardToCanvas(canvas, model, { mark: null });
+  try {
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+  } catch { /* fallback fonts */ }
+  const mark = await loadBrandMark();
+  if (document.getElementById('share-card-canvas') === canvas) drawShareCardToCanvas(canvas, model, { mark });
+}
+
+function reminderModeText(lang) {
+  const cap = appContext.notifyCap;
+  if (!cap) return '';
+  if (cap.mode === 'blocked') return t(lang, 'reminderBlocked');
+  return t(lang, appContext.reminderPeriodicOk ? 'reminderModePeriodic' : 'reminderModeOpen');
+}
+
+/** Settings block for the organiser reminder. Hidden entirely where notifications cannot work. */
+function renderReminderSection(lang) {
+  const cap = appContext.notifyCap;
+  if (!cap || !cap.supported) return '';
+  const on = Boolean(appContext.state.settings.reminderEnabled);
+  if (cap.mode === 'blocked') {
+    return `
+      <section style="background:var(--card-white); border:1px solid var(--card-border); border-radius:20px; padding:16px; display:flex; flex-direction:column; gap:8px;">
+        <div style="font-size:16px; font-weight:800; color:var(--ink);">🔔 ${t(lang, 'reminderTitle')}</div>
+        <p style="margin:0; font-size:14px; color:var(--ink-soft); font-weight:600; line-height:1.45;">${t(lang, 'reminderBlocked')}</p>
+      </section>`;
+  }
+  if (!reminderSwitchVisible(cap)) return '';
+  return `
+    <section style="background:var(--card-white); border:1px solid var(--card-border); border-radius:20px; padding:16px; display:flex; flex-direction:column; gap:10px;">
+      <div style="font-size:16px; font-weight:800; color:var(--ink);">🔔 ${t(lang, 'reminderTitle')}</div>
+      <p style="margin:0; font-size:14px; color:var(--ink-soft); font-weight:600; line-height:1.45;">${t(lang, 'reminderDesc')}</p>
+      <div class="lang-toggle" role="group" aria-label="${t(lang, 'reminderTitle')}" style="width:100%; justify-content:stretch;">
+        <button type="button" class="lang-seg ${on ? '' : 'active'}" data-action="set-reminder" data-on="0" aria-pressed="${on ? 'false' : 'true'}" style="flex:1; min-height:44px; font-size:15px;">${t(lang, 'reminderOff')}</button>
+        <button type="button" class="lang-seg ${on ? 'active' : ''}" data-action="set-reminder" data-on="1" aria-pressed="${on ? 'true' : 'false'}" style="flex:1; min-height:44px; font-size:15px;">${t(lang, 'reminderOn')}</button>
+      </div>
+      ${on ? `<div style="font-size:13px; color:var(--ink-muted); font-weight:600;">${reminderModeText(lang)}</div>` : ''}
+    </section>`;
+}
+
+let cancelInAppReminder = null;
+let reminderSyncTimer = null;
+
+async function swRegistration() {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.serviceWorker) return null;
+    return (await navigator.serviceWorker.getRegistration()) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keep the digest snapshot, periodic sync and the in-app timer in line with the switch. */
+async function syncReminders() {
+  const on = Boolean(appContext.state.settings.reminderEnabled) && reminderSwitchVisible(appContext.notifyCap);
+  const reg = await swRegistration();
+  if (cancelInAppReminder) {
+    cancelInAppReminder();
+    cancelInAppReminder = null;
+  }
+  if (!on) {
+    await writeDigestSnapshot(null);
+    await unregisterPeriodicDigest(reg);
+    appContext.reminderPeriodicOk = false;
+    return;
+  }
+  await writeDigestSnapshot(buildDigestSnapshot(appContext.state, getLang()));
+  appContext.reminderPeriodicOk = appContext.notifyCap?.periodic ? await registerPeriodicDigest(reg) : false;
+  const arm = () => {
+    cancelInAppReminder = scheduleInAppReminder({
+      onFire: async () => {
+        const text = buildDigestText(buildDigestSnapshot(appContext.state, getLang()));
+        if (text) await showReminderNotification(text, await swRegistration());
+        arm();
+      }
+    });
+  };
+  arm();
+}
+
+function scheduleReminderSync() {
+  if (!appContext.state?.settings?.reminderEnabled) return;
+  clearTimeout(reminderSyncTimer);
+  reminderSyncTimer = setTimeout(() => syncReminders().catch(() => {}), 800);
+}
 
 export function resolveTheme(pref) {
   if (pref === 'dark' || pref === 'light') return pref;
@@ -476,6 +671,8 @@ function renderHomeScreen() {
         </div>
       </header>
 
+      ${renderWhatsNew(lang)}
+
       ${
         collections.length === 0
           ? `
@@ -490,6 +687,7 @@ function renderHomeScreen() {
         </div>
       `
           : `
+        ${renderRateCard(lang)}
         <div class="collection-list">
           ${collections.map((col) => renderCollectionCard(col, lang)).join('')}
         </div>
@@ -978,8 +1176,13 @@ function renderDetailScreen(collectionId) {
         </button>
       </div>
 
+      <button type="button" class="btn-secondary" data-action="open-share-card" data-id="${escapeHtml(col.id)}" style="min-height:52px;">
+        <span>🖼️</span><span>${t(lang, 'shareCardBtn')}</span>
+      </button>
+
       ${renderAddPeopleSheet(col, lang)}
       ${renderConfirmSheet(lang)}
+      ${renderShareCardSheet(col, lang)}
 
       <div class="bottom-bar">
         <button
@@ -1294,6 +1497,8 @@ function renderSettingsScreen() {
         }
       </section>
 
+      ${renderReminderSection(lang)}
+
       <section style="background:var(--card-white); border:1px solid var(--card-border); border-radius:20px; padding:16px; display:flex; flex-direction:column; gap:10px;">
         <div style="font-size:16px; font-weight:800; color:var(--ink);">🎨 ${t(lang, 'theme')}</div>
         <div class="lang-toggle" role="group" aria-label="${t(lang, 'theme')}" style="width:100%; justify-content:stretch;">
@@ -1313,11 +1518,15 @@ function renderSettingsScreen() {
       </section>
 
       <section style="background:var(--card-white); border:1px solid var(--card-border); border-radius:20px; padding:16px; display:flex; flex-direction:column; gap:6px;">
-        <div style="font-size:16px; font-weight:800; color:var(--ink);">🔒 ${t(lang, 'aboutTitle')} · v1.1</div>
+        <div style="font-size:16px; font-weight:800; color:var(--ink);">🔒 ${t(lang, 'aboutTitle')} · v${APP_VERSION}</div>
         <p style="margin:0; font-size:14px; color:var(--ink-soft); font-weight:600; line-height:1.45;">
           ${t(lang, 'privacyNote')}
         </p>
         <a href="./privacy.html" target="_blank" rel="noopener" style="font-size:14px; font-weight:700; color:var(--green-deep); min-height:44px; display:inline-flex; align-items:center;">${t(lang, 'privacyPolicy')} →</a>
+        <a id="btn-feedback" class="btn-secondary" href="${escapeHtml(feedbackHref(APP_VERSION, lang))}" style="text-decoration:none;">
+          <span>✉️</span><span>${t(lang, 'feedbackBtn')}</span>
+        </a>
+        <div style="font-size:12px; color:var(--ink-muted); font-weight:600;">${t(lang, 'feedbackNote', { email: FEEDBACK_EMAIL })}</div>
       </section>
 
       ${renderProModal(lang)}
@@ -1346,6 +1555,8 @@ export function renderApp() {
   }
 
   bindEvents(root);
+  if (appContext.shareCard) paintShareCardPreview().catch(() => {});
+  scheduleReminderSync();
 }
 
 function handleNumpadInput(key) {
@@ -1452,6 +1663,92 @@ function bindEvents(root) {
     btn.addEventListener('click', () => {
       appContext.settingsNotice = '';
       navigate('#home');
+    });
+  });
+
+  root.querySelectorAll('[data-action="rate-now"]').forEach((link) => {
+    link.addEventListener('click', () => {
+      const nudges = { ...(appContext.state.settings.nudges || {}), rate: 'done' };
+      appContext.state = updateSettings(appContext.state, { nudges });
+      setTimeout(renderApp, 0);
+    });
+  });
+
+  root.querySelectorAll('[data-action="rate-later"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nudges = { ...(appContext.state.settings.nudges || {}), rateSnoozedAt: new Date().toISOString() };
+      appContext.state = updateSettings(appContext.state, { nudges });
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="whats-new-dismiss"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appContext.whatsNewVisible = false;
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="open-share-card"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appContext.shareCard = { collectionId: btn.getAttribute('data-id'), includeNames: false, notice: '' };
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="close-share-card"]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      if (e.target !== el) return;
+      appContext.shareCard = null;
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="share-card-names"]').forEach((box) => {
+    box.addEventListener('change', () => {
+      if (!appContext.shareCard) return;
+      appContext.shareCard = { ...appContext.shareCard, includeNames: box.checked, notice: '' };
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="share-card-send"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const col = (appContext.state.collections || []).find((c) => c.id === btn.getAttribute('data-id'));
+      if (!col || !appContext.shareCard) return;
+      const canvas = document.createElement('canvas');
+      try {
+        const res = await shareOrDownloadCard(canvas, shareCardModelFor(col));
+        if (res.method === 'download' && appContext.shareCard) {
+          appContext.shareCard = { ...appContext.shareCard, notice: t(getLang(), 'shareCardSaved') };
+          renderApp();
+        }
+      } catch {
+        /* nothing to share */
+      }
+    });
+  });
+
+  root.querySelectorAll('[data-action="set-reminder"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const wantOn = btn.getAttribute('data-on') === '1';
+      if (wantOn && typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
+        let perm = 'default';
+        try {
+          perm = await Notification.requestPermission();
+        } catch {
+          perm = Notification.permission;
+        }
+        if (perm !== 'granted') {
+          appContext.notifyCap = await canNotify({ registration: await swRegistration(), inPlayApp: appContext.inPlayApp });
+          appContext.state = updateSettings(appContext.state, { reminderEnabled: false });
+          renderApp();
+          return;
+        }
+      }
+      appContext.state = updateSettings(appContext.state, { reminderEnabled: wantOn });
+      await syncReminders().catch(() => {});
+      renderApp();
     });
   });
 
@@ -1888,6 +2185,7 @@ function bindEvents(root) {
       const col = (appContext.state.collections || []).find((c) => c.id === collectionId);
       const person = col?.people.find((p) => p.id === personId);
       if (!col || !person) return;
+      const wasPaid = person.status === 'paid';
 
       appContext.state = setPersonPaymentStatus(appContext.state, {
         collectionId,
@@ -1895,6 +2193,7 @@ function bindEvents(root) {
         status: 'paid',
         method
       });
+      trackPaymentMarked(collectionId, wasPaid); // anonymous count, real collections only (lib/pulse-track.js)
       appContext.activeSheetPersonId = null;
       appContext.justPaidPersonId = personId;
       triggerUndoToast(person.name, 'paid');
@@ -2134,6 +2433,13 @@ async function boot() {
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme());
   }
   appContext.route = parseHash(window.location.hash);
+  appContext.inPlayApp = detectPlayApp();
+  const wn = whatsNewAction(appContext.state);
+  if (wn !== 'none') {
+    // Stamp right away: the line shows in this session only, once per version, never on a first run.
+    appContext.whatsNewVisible = wn === 'show';
+    appContext.state = updateSettings(appContext.state, { whatsNewSeen: APP_VERSION });
+  }
   appContext.ready = true;
 
   window.addEventListener('hashchange', () => {
@@ -2164,6 +2470,19 @@ async function boot() {
 
   renderApp();
   initBilling();
+  initReminders();
+}
+
+// Organiser reminder: find out what this device can really do before showing the switch.
+async function initReminders() {
+  try {
+    const reg = 'serviceWorker' in navigator ? await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(null), 3000))]) : null;
+    appContext.notifyCap = await canNotify({ registration: reg, inPlayApp: appContext.inPlayApp });
+    if (appContext.state.settings.reminderEnabled) await syncReminders();
+    renderApp();
+  } catch {
+    appContext.notifyCap = null;
+  }
 }
 
 // Inside the Play TWA: learn the real price and restore a Pro purchase (reinstall / new phone).
@@ -2171,6 +2490,7 @@ async function initBilling() {
   try {
     appContext.billingAvailable = await isPlayBillingAvailable();
     if (!appContext.billingAvailable) return;
+    appContext.inPlayApp = true; // Play Billing only answers inside the Play-installed app
     const [price, owned] = await Promise.all([getProPrice(), hasProPurchase()]);
     appContext.proPrice = price;
     if (owned && !appContext.state.settings.isPro) {
