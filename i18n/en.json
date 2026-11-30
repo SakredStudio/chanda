@@ -101,12 +101,11 @@
   "buyPro": "Unlock Pro · {price}",
   "buyProPlain": "Unlock Pro",
   "pricePlay": "price shown in Google Play",
-  "priceMissing": "Google Play didn't return a price yet ({detail}).",
   "restorePro": "Restore purchase",
   "proActive": "Pro is active ✓",
-  "proWebNote": "Pro unlock is available in the Google Play app.",
+  "proWebNote": "Pro is sold inside the Google Play app. Your collections here stay free to use.",
   "purchaseCancelled": "Purchase cancelled",
-  "purchaseFailed": "Purchase failed. Please try again.",
+  "purchaseFailed": "The purchase did not go through. You were not charged unless Google Play shows a receipt.",
   "noPurchaseFound": "No Pro purchase found on this Google account.",
   "customTemplateHint": "You can use {name} {title} {amount} {collected} {total} {vpa}",
   "theme": "Appearance",
@@ -150,5 +149,12 @@
   "reminderModePeriodic": "Works even when Chanda is closed. Your phone decides the exact time.",
   "reminderBlocked": "Notifications are blocked for Chanda. Allow them in your phone settings to use the reminder.",
   "reminderOn": "On",
-  "reminderOff": "Off"
+  "reminderOff": "Off",
+  "proLimitNote": "You are using all {limit} free collections. Delete one you have finished to make room, or unlock Pro to keep them all.",
+  "freeCount": "{used} of {limit} free collections in use",
+  "playNoAnswer": "Google Play did not answer just now. Check your internet and try again.",
+  "tryAgain": "Try again",
+  "openInPlay": "Open in Google Play",
+  "closeSheet": "Close",
+  "purchaseReason": "Google Play said: {reason}"
 }

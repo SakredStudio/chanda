@@ -101,12 +101,11 @@
   "buyPro": "Pro खोलें · {price}",
   "buyProPlain": "Pro खोलें",
   "pricePlay": "कीमत Google Play में",
-  "priceMissing": "Google Play से अभी कीमत नहीं मिली ({detail})।",
   "restorePro": "खरीद वापस लाएं",
   "proActive": "Pro चालू है ✓",
-  "proWebNote": "Pro सिर्फ़ Google Play ऐप में मिलता है।",
+  "proWebNote": "Pro Google Play ऐप के अंदर मिलता है। यहां आपके चंदे मुफ्त चलते रहेंगे।",
   "purchaseCancelled": "खरीद रद्द हुई",
-  "purchaseFailed": "खरीद नहीं हो पाई। फिर कोशिश करें।",
+  "purchaseFailed": "खरीद पूरी नहीं हुई। जब तक Google Play रसीद न दिखाए, पैसे नहीं कटे हैं।",
   "noPurchaseFound": "इस Google अकाउंट पर Pro खरीद नहीं मिली।",
   "customTemplateHint": "आप {name} {title} {amount} {collected} {total} {vpa} लिख सकते हैं",
   "theme": "रूप",
@@ -150,5 +149,12 @@
   "reminderModePeriodic": "Chanda बंद होने पर भी काम करता है। सही समय आपका फ़ोन तय करता है।",
   "reminderBlocked": "Chanda के लिए नोटिफ़िकेशन बंद हैं। रिमाइंडर के लिए फ़ोन की सेटिंग्स में इन्हें चालू करें।",
   "reminderOn": "चालू",
-  "reminderOff": "बंद"
+  "reminderOff": "बंद",
+  "proLimitNote": "आपके सभी {limit} मुफ्त चंदे इस्तेमाल हो रहे हैं। जगह बनाने के लिए कोई पूरा हो चुका चंदा हटाएं, या सब रखने के लिए Pro खोलें।",
+  "freeCount": "{limit} में से {used} मुफ्त चंदे इस्तेमाल में",
+  "playNoAnswer": "Google Play से अभी जवाब नहीं मिला। इंटरनेट जांचें और फिर कोशिश करें।",
+  "tryAgain": "फिर कोशिश करें",
+  "openInPlay": "Google Play में खोलें",
+  "closeSheet": "बंद करें",
+  "purchaseReason": "Google Play ने कहा: {reason}"
 }

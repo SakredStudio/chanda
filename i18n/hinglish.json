@@ -101,12 +101,11 @@
   "buyPro": "Pro kholein · {price}",
   "buyProPlain": "Pro kholein",
   "pricePlay": "price Google Play mein",
-  "priceMissing": "Google Play se abhi price nahi mila ({detail}).",
   "restorePro": "Purchase wapas layein",
   "proActive": "Pro chalu hai ✓",
-  "proWebNote": "Pro sirf Google Play app mein milta hai.",
+  "proWebNote": "Pro Google Play app ke andar milta hai. Yahan aapke chande free chalte rahenge.",
   "purchaseCancelled": "Purchase cancel hui",
-  "purchaseFailed": "Purchase nahi ho payi. Phir try karein.",
+  "purchaseFailed": "Purchase poori nahi hui. Jab tak Google Play receipt na dikhaye, paise nahi kate hain.",
   "noPurchaseFound": "Is Google account pe Pro purchase nahi mili.",
   "customTemplateHint": "Aap {name} {title} {amount} {collected} {total} {vpa} likh sakte hain",
   "theme": "Look",
@@ -150,5 +149,12 @@
   "reminderModePeriodic": "Chanda band hone par bhi kaam karta hai. Exact time aapka phone decide karta hai.",
   "reminderBlocked": "Chanda ke liye notifications band hain. Reminder ke liye phone settings mein inhe allow karein.",
   "reminderOn": "On",
-  "reminderOff": "Off"
+  "reminderOff": "Off",
+  "proLimitNote": "Aapke saare {limit} free chande use ho rahe hain. Jagah banane ke liye koi poora ho chuka chanda delete karein, ya sab rakhne ke liye Pro kholein.",
+  "freeCount": "{limit} mein se {used} free chande use mein",
+  "playNoAnswer": "Google Play se abhi jawab nahi mila. Internet check karein aur phir try karein.",
+  "tryAgain": "Phir try karein",
+  "openInPlay": "Google Play mein kholein",
+  "closeSheet": "Band karein",
+  "purchaseReason": "Google Play ne kaha: {reason}"
 }

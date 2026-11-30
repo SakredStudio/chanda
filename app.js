@@ -13,6 +13,8 @@ import {
   addPeopleToCollection,
   wipeAllData,
   canCreateCollection,
+  getActiveCollectionsCount,
+  FREE_COLLECTION_LIMIT,
   setPersonPaymentStatus,
   undoLastAction,
   clearUndo,
@@ -40,7 +42,8 @@ import {
   getProPrice,
   hasProPurchase,
   buyPro,
-  lastPriceLookup
+  hasPlayBridge,
+  acknowledgeOwned
 } from './lib/billing.js';
 import { rateNudgeDue } from './lib/nudges.js';
 import { APP_VERSION, feedbackHref, FEEDBACK_EMAIL, whatsNewAction } from './lib/whatsnew.js';
@@ -99,6 +102,8 @@ export const appContext = {
   state: loadState(),
   route: { name: 'home', params: {} },
   proSheetOpen: false,
+  proSheetReason: '', // 'limit' when the sheet opened because the free limit was reached
+  billingReason: '',
   wizard: createDefaultDraft(),
   activeSheetPersonId: null,
   justPaidPersonId: null,
@@ -629,8 +634,18 @@ function renderProModal(lang) {
           ${t(lang, 'proDesc', { price: escapeHtml(appContext.proPrice || t(lang, 'pricePlay')) })}
         </p>
         ${
+          appContext.proSheetReason === 'limit' && !appContext.state.settings.isPro
+            ? `<p data-pro-limit-note style="font-size:15px; color:var(--ink); margin:0 0 12px; line-height:1.45; font-weight:700;">${t(lang, 'proLimitNote', { limit: FREE_COLLECTION_LIMIT })}</p>`
+            : ''
+        }
+        ${
           appContext.billingNotice
             ? `<div style="font-size:15px; font-weight:700; color:var(--pending-text); margin:0 0 12px;">${escapeHtml(appContext.billingNotice)}</div>`
+            : ''
+        }
+        ${
+          appContext.billingReason
+            ? `<div style="font-size:12px; font-weight:600; color:var(--ink-muted); margin:-8px 0 12px;">${escapeHtml(appContext.billingReason)}</div>`
             : ''
         }
         ${
@@ -638,21 +653,38 @@ function renderProModal(lang) {
             ? `<div style="font-size:17px; font-weight:800; color:var(--green-deep); margin:0 0 12px;">${t(lang, 'proActive')}</div>`
             : appContext.billingAvailable
               ? `
-          ${appContext.proPrice ? '' : `<p style="font-size:13px; color:var(--ink-muted); margin:0 0 10px; font-weight:600;">${t(lang, 'priceMissing', { detail: escapeHtml(lastPriceLookup || '') })}</p>`}
           <button type="button" class="btn-primary" data-action="buy-pro" ${appContext.billingBusy ? 'disabled' : ''}>
             ⭐ ${appContext.proPrice ? t(lang, 'buyPro', { price: escapeHtml(appContext.proPrice) }) : t(lang, 'buyProPlain')}
           </button>
           <button type="button" class="btn-secondary" data-action="restore-pro" style="margin-top:10px;" ${appContext.billingBusy ? 'disabled' : ''}>
             ${t(lang, 'restorePro')}
           </button>`
-              : `<p style="font-size:14px; color:var(--ink-muted); margin:0 0 12px; font-weight:600;">${t(lang, 'proWebNote')}</p>`
+              : appContext.inPlayApp
+                ? `
+          <p style="font-size:14px; color:var(--ink-muted); margin:0 0 12px; font-weight:600;">${t(lang, 'playNoAnswer')}</p>
+          <button type="button" class="btn-primary" data-action="retry-billing" ${appContext.billingBusy ? 'disabled' : ''}>
+            ${t(lang, 'tryAgain')}
+          </button>`
+                : `
+          <p style="font-size:14px; color:var(--ink-muted); margin:0 0 12px; font-weight:600;">${t(lang, 'proWebNote')}</p>
+          <a class="btn-primary" data-action="open-play-listing" href="${PLAY_LISTING_URL}" target="_blank" rel="noopener" style="text-decoration:none;">
+            ${t(lang, 'openInPlay')}
+          </a>`
         }
         <button type="button" class="btn-secondary" data-action="close-pro-sheet" style="margin-top:10px;">
-          OK
+          ${t(lang, 'closeSheet')}
         </button>
       </div>
     </div>
   `;
+}
+
+/** Free users see where they stand before they reach the limit (samples never count). */
+function renderFreeCount(lang) {
+  if (appContext.state.settings.isPro) return '';
+  const used = getActiveCollectionsCount(appContext.state);
+  if (used < FREE_COLLECTION_LIMIT - 1) return '';
+  return `<p data-free-count style="margin:14px 4px 0; font-size:13px; font-weight:700; color:var(--ink-muted); text-align:center;">${t(lang, 'freeCount', { used: Math.min(used, FREE_COLLECTION_LIMIT), limit: FREE_COLLECTION_LIMIT })}</p>`;
 }
 
 function renderHomeScreen() {
@@ -691,6 +723,7 @@ function renderHomeScreen() {
         <div class="collection-list">
           ${collections.map((col) => renderCollectionCard(col, lang)).join('')}
         </div>
+        ${renderFreeCount(lang)}
       `
       }
 
@@ -1769,6 +1802,7 @@ function bindEvents(root) {
     btn.addEventListener('click', () => {
       if (!canCreateCollection(appContext.state)) {
         appContext.proSheetOpen = true;
+        appContext.proSheetReason = 'limit';
         renderApp();
         return;
       }
@@ -1782,7 +1816,9 @@ function bindEvents(root) {
   root.querySelectorAll('[data-action="close-pro-sheet"]').forEach((el) => {
     el.addEventListener('click', () => {
       appContext.proSheetOpen = false;
+      appContext.proSheetReason = '';
       appContext.billingNotice = '';
+      appContext.billingReason = '';
       renderApp();
     });
   });
@@ -1790,7 +1826,20 @@ function bindEvents(root) {
   root.querySelectorAll('[data-action="open-pro-sheet"]').forEach((el) => {
     el.addEventListener('click', () => {
       appContext.proSheetOpen = true;
+      appContext.proSheetReason = '';
       appContext.billingNotice = '';
+      appContext.billingReason = '';
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="retry-billing"]').forEach((el) => {
+    el.addEventListener('click', async () => {
+      if (appContext.billingBusy) return;
+      appContext.billingBusy = true;
+      renderApp();
+      await initBilling();
+      appContext.billingBusy = false;
       renderApp();
     });
   });
@@ -1803,11 +1852,15 @@ function bindEvents(root) {
       appContext.billingNotice = '';
       renderApp();
       try {
+        appContext.billingReason = '';
         await buyPro();
         appContext.state = updateSettings(appContext.state, { isPro: true });
         appContext.billingNotice = t(lang, 'proActive');
       } catch (e) {
-        appContext.billingNotice = t(lang, e && e.code === 'cancelled' ? 'purchaseCancelled' : 'purchaseFailed');
+        const cancelled = e && e.code === 'cancelled';
+        appContext.billingNotice = t(lang, cancelled ? 'purchaseCancelled' : 'purchaseFailed');
+        // Say what Google Play answered, so a failure is never a blank "try again".
+        appContext.billingReason = cancelled ? '' : t(lang, 'purchaseReason', { reason: String((e && e.reason) || (e && e.code) || 'Error') });
       }
       appContext.billingBusy = false;
       renderApp();
@@ -1822,6 +1875,7 @@ function bindEvents(root) {
       renderApp();
       const owned = await hasProPurchase();
       if (owned) {
+        acknowledgeOwned().catch(() => {});
         appContext.state = updateSettings(appContext.state, { isPro: true });
         appContext.billingNotice = t(lang, 'proActive');
       } else {
@@ -2488,14 +2542,17 @@ async function initReminders() {
 // Inside the Play TWA: learn the real price and restore a Pro purchase (reinstall / new phone).
 async function initBilling() {
   try {
+    // The billing bridge only exists inside the Play-installed app, even when Play does not return the product.
+    if (await hasPlayBridge()) appContext.inPlayApp = true;
     appContext.billingAvailable = await isPlayBillingAvailable();
-    if (!appContext.billingAvailable) return;
-    appContext.inPlayApp = true; // Play Billing only answers inside the Play-installed app
-    const [price, owned] = await Promise.all([getProPrice(), hasProPurchase()]);
+    if (!appContext.inPlayApp) return;
+    const [price, owned] = await Promise.all([appContext.billingAvailable ? getProPrice() : null, hasProPurchase()]);
     appContext.proPrice = price;
     if (owned && !appContext.state.settings.isPro) {
       appContext.state = updateSettings(appContext.state, { isPro: true });
     }
+    // Confirm any purchase Google has not heard back about (it refunds those after 3 days). Fire and forget.
+    if (owned) acknowledgeOwned().catch(() => {});
     renderApp();
   } catch {
     /* billing is optional; the app works without it */

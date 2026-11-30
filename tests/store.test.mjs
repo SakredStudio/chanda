@@ -154,3 +154,16 @@ test('store: exportBackupJson -> wipe -> importBackupJson restores everything id
   const restored = importBackupJson(json, storage);
   assert.deepEqual(restored, state);
 });
+
+test('store: sample collections never use up a free slot', async () => {
+  const { getActiveCollectionsCount, canCreateCollection, isSampleCollection } = await import('../lib/store.js');
+  const state = { settings: { isPro: false }, collections: [
+    { id: 'col_sample_farewell', status: 'active' }, { id: 'col_sample_diwali', status: 'active' }, { id: 'col_sample_goa', status: 'active' },
+    { id: 'col_real_1', status: 'active' }, { id: 'col_real_2', status: 'active' }
+  ] };
+  assert.equal(isSampleCollection(state.collections[0]), true);
+  assert.equal(getActiveCollectionsCount(state), 2);
+  assert.equal(canCreateCollection(state), true);
+  state.collections.push({ id: 'col_real_3', status: 'active' });
+  assert.equal(canCreateCollection(state), false);
+});
