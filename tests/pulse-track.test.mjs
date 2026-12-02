@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isRealPaymentMark, trackPaymentMarked, PULSE_EVENT_PAYMENT } from '../lib/pulse-track.js';
+import { isRealPaymentMark, trackPaymentMarked, trackPulseEvent, PULSE_EVENT_PAYMENT, PULSE_EVENTS } from '../lib/pulse-track.js';
 
 const appDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -34,4 +34,21 @@ test('pulse: script tag with data-app="chanda", file precached, privacy page has
   const privacy = fs.readFileSync(path.join(appDir, 'privacy.html'), 'utf8');
   assert.ok(!/no analytics|no tracking/i.test(privacy));
   assert.ok(privacy.includes('Anonymous counts'));
+});
+
+test('pulse: trackPulseEvent fires funnel events safely', () => {
+  const calls = [];
+  const win = { sakredPulse: { track: (e) => calls.push(e) } };
+  for (const ev of [
+    PULSE_EVENTS.PAYWALL_VIEW,
+    PULSE_EVENTS.BUY_TAP,
+    PULSE_EVENTS.PURCHASE_OK,
+    PULSE_EVENTS.WA_SENT,
+    PULSE_EVENTS.HISAAB_EXPORT,
+    PULSE_EVENTS.RECEIPT_SENT
+  ]) {
+    assert.equal(trackPulseEvent(ev, win), true);
+  }
+  assert.deepEqual(calls, ['paywall_view', 'buy_tap', 'purchase_ok', 'wa_sent', 'hisaab_export', 'receipt_sent']);
+  assert.equal(trackPulseEvent('', win), false);
 });

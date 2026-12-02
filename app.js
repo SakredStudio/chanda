@@ -10,7 +10,9 @@ import {
   updateSettings,
   addCollection,
   deleteCollection,
+  setCollectionStatus,
   addPeopleToCollection,
+  duplicateGroupForNewCollection,
   wipeAllData,
   canCreateCollection,
   getActiveCollectionsCount,
@@ -19,7 +21,8 @@ import {
   undoLastAction,
   clearUndo,
   exportBackupJson,
-  importBackupJson
+  importBackupJson,
+  exportCollectionsCsv
 } from './lib/store.js';
 import {
   inr,
@@ -28,7 +31,7 @@ import {
   avatarInitial,
   typeEmoji
 } from './lib/format.js';
-import { computeTally, getPersonSharePaise } from './lib/tally.js';
+import { computeTally, getPersonSharePaise, getPersonPaidPaise } from './lib/tally.js';
 import { parsePhone } from './lib/phone.js';
 import {
   link as waLink,
@@ -36,7 +39,7 @@ import {
   buildSummaryText,
   APP_LINK
 } from './lib/wa.js';
-import { isValidVpa, build as buildUpiUri, renderQrSvg } from './lib/upi.js';
+import { isValidVpa, build as buildUpiUri, renderQrSvg, drawQrPosterToCanvas } from './lib/upi.js';
 import {
   isPlayBillingAvailable,
   getProPrice,
@@ -48,8 +51,10 @@ import {
 import { rateNudgeDue } from './lib/nudges.js';
 import { APP_VERSION, feedbackHref, FEEDBACK_EMAIL, whatsNewAction } from './lib/whatsnew.js';
 import { buildShareCardModel, drawShareCardToCanvas, shareOrDownloadCard } from './lib/share-card.js';
-import { loadBrandMark } from './lib/canvas-share.js';
-import { trackPaymentMarked } from './lib/pulse-track.js';
+import { buildHisaabModel, renderHisaabPrintHtml, drawHisaabPngToCanvas, shareOrDownloadHisaabPng } from './lib/hisaab-report.js';
+import { buildReceiptModel, drawReceiptCardToCanvas, shareOrDownloadReceipt } from './lib/receipt-card.js';
+import { loadBrandMark, canvasToPngBlob, shareOrDownloadBlob } from './lib/canvas-share.js';
+import { trackPaymentMarked, trackPulseEvent, PULSE_EVENTS } from './lib/pulse-track.js';
 import {
   canNotify,
   reminderSwitchVisible,
@@ -66,21 +71,6 @@ const PLAY_LISTING_URL = 'https://play.google.com/store/apps/details?id=com.sakr
 
 const WHATSAPP_SVG = `<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.149-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.148-.669-1.611-.916-2.207-.242-.579-.487-.5-.669-.51l-.57-.01c-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.71.306 1.263.489 1.694.625.712.227 1.36.195 1.872.118.571-.085 1.758-.719 2.006-1.413.247-.694.247-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893A11.821 11.821 0 0020.885 3.488"/></svg>`;
 
-const QUICK_SAMPLE_CONTACTS = [
-  { name: 'Priya Sharma', phone: '9876543210' },
-  { name: 'Amit Kumar', phone: '9876543211' },
-  { name: 'Sunita Rao', phone: '9876543212' },
-  { name: 'Vikram Singh', phone: '9876543213' },
-  { name: 'Neha Gupta', phone: '9876543214' },
-  { name: 'Rajesh Verma', phone: '9876543215' },
-  { name: 'Kavita Joshi', phone: '9876543216' },
-  { name: 'Suresh Nair', phone: '9876543217' },
-  { name: 'Pooja Patel', phone: '9876543218' },
-  { name: 'Deepak Mehta', phone: '9876543219' },
-  { name: 'Anjali Desai', phone: '9876543220' },
-  { name: 'Rohan Malhotra', phone: '9876543221' }
-];
-
 export function createDefaultDraft() {
   return {
     step: 0,
@@ -94,6 +84,7 @@ export function createDefaultDraft() {
     manualMode: true,
     draftName: '',
     draftPhone: '',
+    draftAmount: '',
     contactMessage: ''
   };
 }
@@ -106,10 +97,19 @@ export const appContext = {
   billingReason: '',
   wizard: createDefaultDraft(),
   activeSheetPersonId: null,
+  markPaidAmountStr: '',
   justPaidPersonId: null,
   undoToast: null,
   shareQueueIndex: 0,
+  shareQueueDone: false,
   nudgedPersonIds: new Set(),
+  qrIncludeAmount: true,
+  qrPosterOpen: false,
+  qrPosterNotice: '',
+  hisaabSheet: null, // { collectionId, notice }
+  receiptSheet: null, // { collectionId, personId, notice }
+  playBannerDismissed: false,
+  showArchived: false,
   copiedTarget: '',
   settingsNotice: '',
   deferredInstallPrompt: null,
@@ -118,7 +118,7 @@ export const appContext = {
   billingBusy: false,
   billingNotice: '',
   addPeopleOpen: false,
-  addDraft: { name: '', phone: '', people: [], message: '' },
+  addDraft: { name: '', phone: '', amount: '', people: [], message: '' },
   confirm: null,
   inPlayApp: false, // running inside the Play-installed app (TWA), not a browser tab
   whatsNewVisible: false, // one "what's new" line, once per version (lib/whatsnew.js)
@@ -144,6 +144,41 @@ function detectPlayApp() {
   } catch {
     return false;
   }
+}
+
+/** Canvas text uses the bundled Mukta font; wait for it so Hindi is never drawn in a fallback face. */
+async function fontsReady() {
+  try {
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+  } catch { /* fallback fonts */ }
+}
+
+function loadNudgedIds(collectionId) {
+  try {
+    const raw = sessionStorage.getItem(`chanda.nudged.${collectionId}`);
+    const arr = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(arr) ? arr : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveNudgedIds(collectionId, set) {
+  try {
+    sessionStorage.setItem(`chanda.nudged.${collectionId}`, JSON.stringify([...set]));
+  } catch {
+    /* sessionStorage unavailable */
+  }
+}
+
+function renderPlayBanner(lang) {
+  if (appContext.inPlayApp || appContext.playBannerDismissed) return '';
+  return `
+    <div class="play-banner" role="region" aria-label="Google Play">
+      <span style="font-size:20px;">📲</span>
+      <a class="play-banner__link" href="${PLAY_LISTING_URL}" target="_blank" rel="noopener">${t(lang, 'playBannerText')}</a>
+      <button type="button" class="play-banner__dismiss" data-action="dismiss-play-banner" aria-label="${t(lang, 'closeSheet')}">✕</button>
+    </div>`;
 }
 
 /** One plain rating card on the home list (Play app only, after real use). See lib/nudges.js. */
@@ -172,6 +207,85 @@ function renderWhatsNew(lang) {
         <button type="button" class="rate-card__later" data-action="whats-new-dismiss">${t(lang, 'whatsNewDismiss')}</button>
       </div>
     </div>`;
+}
+
+/** Official Hisaab Sheet modal (Pro): preview PNG + Share to WhatsApp + Print / Save PDF. */
+function renderHisaabSheet(col, lang) {
+  const hs = appContext.hisaabSheet;
+  if (!hs || hs.collectionId !== col.id) return '';
+  return `
+    <div class="scrim" data-action="close-hisaab-sheet">
+      <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:92dvh; overflow-y:auto;">
+        <div class="sheet-handle"></div>
+        <div style="font-size:20px; font-weight:800; margin-bottom:10px;">📊 ${t(lang, 'hisaabSheetTitle')}</div>
+        <canvas id="hisaab-canvas" width="1080" height="1520" style="width:100%; max-width:340px; aspect-ratio:1080/1520; display:block; margin:0 auto 12px; border-radius:16px; border:1px solid var(--card-border);" aria-label="${t(lang, 'hisaabSheetTitle')}"></canvas>
+        ${hs.notice ? `<div style="font-size:14px; color:var(--green-deep); font-weight:700; margin:6px 0;">${escapeHtml(hs.notice)}</div>` : ''}
+        <button type="button" class="btn-wa" data-action="hisaab-share-png" data-id="${escapeHtml(col.id)}" style="margin-top:8px;">
+          ${WHATSAPP_SVG}<span>${t(lang, 'hisaabSharePng')}</span>
+        </button>
+        <button type="button" class="btn-secondary" data-action="hisaab-print-pdf" data-id="${escapeHtml(col.id)}" style="margin-top:10px;">
+          <span>🖨️</span><span>${t(lang, 'hisaabPrintPdf')}</span>
+        </button>
+        <button type="button" class="btn-secondary" data-action="close-hisaab-sheet" style="margin-top:10px;">${t(lang, 'closeSheet')}</button>
+      </div>
+    </div>`;
+}
+
+function hisaabModelFor(col) {
+  const lang = getLang();
+  return buildHisaabModel(col, {
+    organizerName: appContext.state.settings.payeeName || '',
+    vpa: appContext.state.settings.vpa || '',
+    tr: (key, vars) => t(lang, key, vars)
+  });
+}
+
+function paintHisaabPreview() {
+  const hs = appContext.hisaabSheet;
+  const canvas = typeof document !== 'undefined' ? document.getElementById('hisaab-canvas') : null;
+  if (!hs || !canvas) return;
+  const col = (appContext.state.collections || []).find((c) => c.id === hs.collectionId);
+  if (!col) return;
+  drawHisaabPngToCanvas(canvas, hisaabModelFor(col));
+}
+
+/** 1-Tap WhatsApp Payment Receipt Card modal (Pro). */
+function renderReceiptSheet(col, lang) {
+  const rs = appContext.receiptSheet;
+  if (!rs || rs.collectionId !== col.id) return '';
+  return `
+    <div class="scrim" data-action="close-receipt-sheet">
+      <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:92dvh; overflow-y:auto;">
+        <div class="sheet-handle"></div>
+        <div style="font-size:20px; font-weight:800; margin-bottom:10px;">🧾 ${t(lang, 'receiptSheetTitle')}</div>
+        <canvas id="receipt-canvas" width="1080" height="1080" style="width:100%; max-width:340px; aspect-ratio:1/1; display:block; margin:0 auto 12px; border-radius:16px; border:1px solid var(--card-border);" aria-label="${t(lang, 'receiptSheetTitle')}"></canvas>
+        ${rs.notice ? `<div style="font-size:14px; color:var(--green-deep); font-weight:700; margin:6px 0;">${escapeHtml(rs.notice)}</div>` : ''}
+        <button type="button" class="btn-wa" data-action="receipt-share-wa" data-id="${escapeHtml(col.id)}" data-person-id="${escapeHtml(rs.personId)}" style="margin-top:8px;">
+          ${WHATSAPP_SVG}<span>${t(lang, 'receiptShareWa')}</span>
+        </button>
+        <button type="button" class="btn-secondary" data-action="close-receipt-sheet" style="margin-top:10px;">${t(lang, 'closeSheet')}</button>
+      </div>
+    </div>`;
+}
+
+function receiptModelFor(col, personId) {
+  const lang = getLang();
+  const idx = col.people.findIndex((p) => p.id === personId);
+  if (idx === -1) return null;
+  return buildReceiptModel(col, col.people[idx], idx, {
+    organizerName: appContext.state.settings.payeeName || '',
+    tr: (key, vars) => t(lang, key, vars)
+  });
+}
+
+function paintReceiptPreview() {
+  const rs = appContext.receiptSheet;
+  const canvas = typeof document !== 'undefined' ? document.getElementById('receipt-canvas') : null;
+  if (!rs || !canvas) return;
+  const col = (appContext.state.collections || []).find((c) => c.id === rs.collectionId);
+  if (!col) return;
+  const model = receiptModelFor(col, rs.personId);
+  if (model) drawReceiptCardToCanvas(canvas, model);
 }
 
 /** Progress-picture sheet: preview + "Include names" (off by default) + Share. See lib/share-card.js. */
@@ -353,8 +467,9 @@ function renderAddPeopleSheet(col, lang) {
           <input id="add-name-input" type="text" class="text-input" style="min-height:48px;" placeholder="${escapeHtml(t(lang, 'personNamePlaceholder'))}" value="${escapeHtml(d.name)}" />
           <div style="display:flex; gap:8px;">
             <input id="add-phone-input" type="tel" class="text-input" style="min-height:48px; flex:1;" placeholder="${escapeHtml(t(lang, 'personPhonePlaceholder'))}" value="${escapeHtml(d.phone)}" />
-            <button type="submit" class="btn-primary" style="width:auto; min-width:96px; min-height:48px; padding:0 16px; font-size:17px;">${t(lang, 'addPersonBtn')}</button>
+            <input id="add-amount-input" type="number" inputmode="decimal" min="0" class="text-input" style="min-height:48px; width:112px; flex-shrink:0;" placeholder="${escapeHtml(t(lang, 'customAmountPlaceholder'))}" value="${escapeHtml(d.amount || '')}" />
           </div>
+          <button type="submit" class="btn-primary" style="min-height:48px; font-size:17px;">${t(lang, 'addPersonBtn')}</button>
         </form>
         ${d.people.length ? `
         <div style="display:flex; flex-direction:column; gap:8px; max-height:200px; overflow-y:auto; margin-top:10px;">
@@ -363,7 +478,9 @@ function renderAddPeopleSheet(col, lang) {
               <div class="avatar-circle" style="background:${p.avatarColor}; width:44px; height:44px; min-width:44px;">${escapeHtml(avatarInitial(p.name))}</div>
               <div style="flex:1; min-width:0;">
                 <div style="font-size:17px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(p.name)}</div>
-                ${p.rawPhone ? `<div style="font-size:13px; color:var(--ink-muted);">${escapeHtml(p.rawPhone)}</div>` : ''}
+                <div style="font-size:13px; color:var(--ink-muted);">
+                  ${[escapeHtml(p.rawPhone), typeof p.amountPaise === 'number' ? inr(p.amountPaise) : ''].filter(Boolean).join(' · ')}
+                </div>
               </div>
               <button type="button" class="remove-circle-btn" data-action="remove-add-person" data-index="${idx}" aria-label="Remove ${escapeHtml(p.name)}">✕</button>
             </div>`).join('')}
@@ -599,7 +716,9 @@ function renderCollectionCard(col, lang) {
         <div class="collection-type-icon">${emoji}</div>
         <div style="flex:1; min-width:0;">
           <div style="font-size:20px; font-weight:800; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(col.title)}</div>
-          <div style="font-size:14px; color:var(--ink-muted); font-weight:600;">${t(lang, 'peopleCount', { count: tally.totalCount })}</div>
+          <div style="font-size:14px; color:var(--ink-muted); font-weight:600;">
+            ${t(lang, 'peopleCount', { count: tally.totalCount })}${col.deadline ? ` · 📅 ${escapeHtml(col.deadline)}` : ''}
+          </div>
         </div>
         <div class="collection-pct-chip">${tally.percent}%</div>
       </div>
@@ -622,17 +741,28 @@ function renderCollectionCard(col, lang) {
 
 function renderProModal(lang) {
   if (!appContext.proSheetOpen) return '';
+  const displayPrice = appContext.proPrice || t(lang, 'pricePlay'); // never a typed-in figure: Play sets the price
+  const benefits = [
+    t(lang, 'proBenefit1'),
+    t(lang, 'proBenefit2'),
+    t(lang, 'proBenefit3'),
+    t(lang, 'proBenefit4'),
+    t(lang, 'proBenefit5')
+  ];
   return `
     <div class="scrim" data-action="close-pro-sheet">
-      <div class="bottom-sheet" onclick="event.stopPropagation()">
+      <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:92dvh; overflow-y:auto;">
         <div class="sheet-handle"></div>
-        <div style="display:flex; align-items:center; gap:12px; margin-bottom:12px;">
+        <div style="display:flex; align-items:center; gap:12px; margin-bottom:10px;">
           <div style="width:50px; height:50px; border-radius:15px; background:var(--saffron-tint); display:grid; place-items:center; font-size:26px;">⭐</div>
           <div style="font-size:21px; font-weight:800;">${t(lang, 'proTitle')}</div>
         </div>
-        <p style="font-size:16px; color:var(--ink-soft); margin:0 0 16px; line-height:1.45;">
-          ${t(lang, 'proDesc', { price: escapeHtml(appContext.proPrice || t(lang, 'pricePlay')) })}
+        <p style="font-size:15px; color:var(--ink-soft); margin:0 0 12px; line-height:1.45;">
+          ${t(lang, 'proDesc', { price: escapeHtml(displayPrice) })}
         </p>
+        <ul style="margin:0 0 14px; padding:0; list-style:none; display:flex; flex-direction:column; gap:6px;">
+          ${benefits.map((b) => `<li style="font-size:14px; font-weight:700; color:var(--ink); display:flex; gap:8px; align-items:flex-start;"><span style="color:var(--green);">✓</span><span>${escapeHtml(b)}</span></li>`).join('')}
+        </ul>
         ${
           appContext.proSheetReason === 'limit' && !appContext.state.settings.isPro
             ? `<p data-pro-limit-note style="font-size:15px; color:var(--ink); margin:0 0 12px; line-height:1.45; font-weight:700;">${t(lang, 'proLimitNote', { limit: FREE_COLLECTION_LIMIT })}</p>`
@@ -690,6 +820,7 @@ function renderFreeCount(lang) {
 function renderHomeScreen() {
   const lang = getLang();
   const collections = (appContext.state.collections || []).filter((c) => c.status !== 'archived');
+  const archived = (appContext.state.collections || []).filter((c) => c.status === 'archived');
 
   return `
     <main class="screen" data-screen="home">
@@ -703,6 +834,7 @@ function renderHomeScreen() {
         </div>
       </header>
 
+      ${renderPlayBanner(lang)}
       ${renderWhatsNew(lang)}
 
       ${
@@ -725,6 +857,25 @@ function renderHomeScreen() {
         </div>
         ${renderFreeCount(lang)}
       `
+      }
+
+      ${
+        archived.length > 0
+          ? `
+        <div style="margin-top:6px;">
+          <button type="button" class="btn-secondary" data-action="toggle-show-archived" style="min-height:46px; font-size:15px;">
+            <span>📦</span>
+            <span>${t(lang, 'archivedSection', { count: archived.length })}</span>
+            <span>${appContext.showArchived ? '▴' : '▾'}</span>
+          </button>
+          ${
+            appContext.showArchived
+              ? `<div class="collection-list" style="margin-top:10px; opacity:0.85;">${archived.map((col) => renderCollectionCard(col, lang)).join('')}</div>`
+              : ''
+          }
+        </div>
+      `
+          : ''
       }
 
       <div class="bottom-bar">
@@ -903,19 +1054,22 @@ function renderCreateScreen() {
             placeholder="${escapeHtml(t(lang, 'personPhonePlaceholder'))}"
             value="${escapeHtml(w.draftPhone)}"
           />
-          <button
-            type="submit"
-            class="btn-primary"
-            style="width:auto; min-width:96px; min-height:48px; padding:0 16px; font-size:17px;"
-          >${t(lang, 'addPersonBtn')}</button>
+          <input
+            id="person-amount-input"
+            type="number"
+            inputmode="decimal"
+            min="0"
+            class="text-input"
+            style="min-height:48px; width:108px; flex-shrink:0;"
+            placeholder="${escapeHtml(t(lang, 'customAmountPlaceholder'))}"
+            value="${escapeHtml(w.draftAmount || '')}"
+          />
         </div>
-        <div style="display:flex; flex-wrap:wrap; gap:6px; padding-top:2px;">
-          <button
-            type="button"
-            data-action="quick-add-12"
-            style="font-size:14px; font-weight:700; color:var(--green-deep); background:var(--green-tint); padding:8px 14px; border-radius:999px; min-height:44px;"
-          >+12 Sample Contacts</button>
-        </div>
+        <button
+          type="submit"
+          class="btn-primary"
+          style="min-height:48px; font-size:17px;"
+        >${t(lang, 'addPersonBtn')}</button>
       </form>
 
       <div style="display:flex; align-items:center; justify-content:space-between;">
@@ -935,7 +1089,9 @@ function renderCreateScreen() {
             </div>
             <div style="flex:1; min-width:0;">
               <div style="font-size:17px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(p.name)}</div>
-              ${p.rawPhone ? `<div style="font-size:13px; color:var(--ink-muted);">${escapeHtml(p.rawPhone)}</div>` : ''}
+              <div style="font-size:13px; color:var(--ink-muted);">
+                ${[escapeHtml(p.rawPhone), typeof p.amountPaise === 'number' ? inr(p.amountPaise) : ''].filter(Boolean).join(' · ')}
+              </div>
             </div>
             <button
               type="button"
@@ -1003,12 +1159,13 @@ function renderMarkPaidSheet(col, lang) {
   const person = col.people[idx];
   const sharePaise = getPersonSharePaise(col, person, idx);
   const amountStr = inr(sharePaise);
+  const defaultRupees = Number.isInteger(sharePaise / 100) ? String(sharePaise / 100) : (sharePaise / 100).toFixed(2);
 
   return `
     <div class="scrim" data-action="close-mark-sheet">
       <div class="bottom-sheet" onclick="event.stopPropagation()">
         <div class="sheet-handle"></div>
-        <div style="display:flex; align-items:center; gap:12px; margin-bottom:18px;">
+        <div style="display:flex; align-items:center; gap:12px; margin-bottom:14px;">
           <div class="avatar-circle" style="background:${person.avatarColor}; width:50px; height:50px; min-width:50px; font-size:19px;">
             ${escapeHtml(avatarInitial(person.name))}
           </div>
@@ -1016,6 +1173,19 @@ function renderMarkPaidSheet(col, lang) {
             <div style="font-size:20px; font-weight:800; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(person.name)}</div>
             <div style="font-size:15px; color:var(--ink-muted); font-weight:600;">${t(lang, 'paidQuestion', { amount: amountStr })}</div>
           </div>
+        </div>
+
+        <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">
+          <label for="mark-paid-amount-input" style="font-size:14px; font-weight:800; color:var(--ink-soft); white-space:nowrap;">${t(lang, 'amountPaidLabel')}</label>
+          <input
+            id="mark-paid-amount-input"
+            type="number"
+            inputmode="decimal"
+            min="0"
+            class="text-input"
+            style="min-height:46px; font-size:18px; font-weight:800;"
+            value="${escapeHtml(appContext.markPaidAmountStr || defaultRupees)}"
+          />
         </div>
 
         <div class="method-choice-row">
@@ -1046,8 +1216,19 @@ function renderMarkPaidSheet(col, lang) {
             ? `
           <button
             type="button"
+            class="btn-wa"
+            style="margin-top:12px; min-height:52px; font-size:16px;"
+            data-action="open-receipt-sheet"
+            data-id="${escapeHtml(col.id)}"
+            data-person-id="${escapeHtml(person.id)}"
+          >
+            <span>🧾</span>
+            <span>${t(lang, 'sendReceiptBtn')} ⭐</span>
+          </button>
+          <button
+            type="button"
             class="btn-secondary"
-            style="margin-top:12px;"
+            style="margin-top:10px;"
             data-action="confirm-mark-unpaid"
             data-person-id="${escapeHtml(person.id)}"
           >
@@ -1064,7 +1245,7 @@ function renderMarkPaidSheet(col, lang) {
 
 function renderUndoToast(lang) {
   if (!appContext.undoToast) return '';
-  const { personName, status } = appContext.undoToast;
+  const { personName, status, collectionId, personId } = appContext.undoToast;
   const shortName = String(personName || '').split(' ')[0] || personName;
   const label =
     status === 'paid'
@@ -1074,9 +1255,16 @@ function renderUndoToast(lang) {
   return `
     <div class="undo-toast" role="status" aria-live="polite">
       <span style="font-size:16px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(label)}</span>
-      <button type="button" class="undo-btn" data-action="undo-last-payment">
-        ${t(lang, 'undo')}
-      </button>
+      <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+        ${
+          status === 'paid' && collectionId && personId
+            ? `<button type="button" class="undo-btn" data-action="open-receipt-sheet" data-id="${escapeHtml(collectionId)}" data-person-id="${escapeHtml(personId)}" style="color:#FFFFFF; border-color:rgba(255,255,255,0.35);">🧾 ${t(lang, 'sendReceiptBtn')}</button>`
+            : ''
+        }
+        <button type="button" class="undo-btn" data-action="undo-last-payment">
+          ${t(lang, 'undo')}
+        </button>
+      </div>
     </div>
   `;
 }
@@ -1124,6 +1312,7 @@ function renderDetailScreen(collectionId) {
         <div class="ring-chips">
           <div class="chip-paid">${t(lang, 'paidChip', { count: tally.paidCount })}</div>
           <div class="chip-pending">${t(lang, 'pendingChip', { count: tally.pendingCount })}</div>
+          ${col.deadline ? `<div class="chip-pending">📅 ${escapeHtml(col.deadline)}</div>` : ''}
         </div>
       </section>
 
@@ -1132,13 +1321,19 @@ function renderDetailScreen(collectionId) {
           .map((p, idx) => {
             const isPaid = p.status === 'paid';
             const isJustPaid = isPaid && appContext.justPaidPersonId === p.id;
+            const sharePaise = getPersonSharePaise(col, p, idx);
+            const paidPaise = isPaid ? getPersonPaidPaise(col, p, idx) : 0;
+            const paidDiffers = isPaid && paidPaise !== sharePaise;
+            const showCustomAmount = p.customAmount || paidDiffers || (typeof p.amountPaise === 'number' && p.amountPaise !== col.amountPerPersonPaise);
             const methodLabel =
               p.method === 'online' ? t(lang, 'online') : t(lang, 'cash');
-            const subText = isPaid
+            const statusPart = isPaid
               ? isJustPaid
                 ? `${methodLabel} · ${t(lang, 'justNow')}`
                 : methodLabel
               : t(lang, 'pending');
+            const amountPart = paidDiffers ? `${inr(paidPaise)} / ${inr(sharePaise)}` : inr(sharePaise);
+            const subText = showCustomAmount ? `${amountPart} · ${statusPart}` : statusPart;
 
             const nudgeMsg = buildNudgeMessage({
               collection: col,
@@ -1200,43 +1395,129 @@ function renderDetailScreen(collectionId) {
           .join('')}
       </section>
 
-      <div style="display:flex; gap:10px; margin-top:4px;">
+      <button type="button" class="btn-primary" data-action="open-hisaab-sheet" data-id="${escapeHtml(col.id)}" style="min-height:54px; font-size:17px;">
+        <span>📊</span><span>${t(lang, 'hisaabSheetBtn')}</span>
+      </button>
+
+      <div style="display:flex; gap:10px; margin-top:2px;">
         <button type="button" class="btn-secondary" data-action="open-add-people" style="flex:1; min-height:52px;">
           <span>➕</span><span>${t(lang, 'addPeople')}</span>
         </button>
-        <button type="button" class="btn-secondary" data-action="ask-delete-collection" data-id="${escapeHtml(col.id)}" style="flex:1; min-height:52px; color:var(--danger);">
-          <span>🗑️</span><span>${t(lang, 'deleteCollection')}</span>
+        <button type="button" class="btn-secondary" data-action="toggle-archive-collection" data-id="${escapeHtml(col.id)}" style="flex:1; min-height:52px;">
+          <span>${col.status === 'archived' ? '📤' : '📦'}</span><span>${t(lang, col.status === 'archived' ? 'unarchiveCollection' : 'archiveCollection')}</span>
         </button>
       </div>
 
-      <button type="button" class="btn-secondary" data-action="open-share-card" data-id="${escapeHtml(col.id)}" style="min-height:52px;">
-        <span>🖼️</span><span>${t(lang, 'shareCardBtn')}</span>
+      <button type="button" class="btn-secondary" data-action="reuse-group" data-id="${escapeHtml(col.id)}" style="min-height:52px; font-size:15px;">
+        <span>🔁</span><span>${t(lang, 'reuseGroupBtn')} ⭐</span>
+      </button>
+
+      <div style="display:flex; gap:10px;">
+        <button type="button" class="btn-secondary" data-action="open-share-card" data-id="${escapeHtml(col.id)}" style="flex:1; min-height:52px; font-size:15px;">
+          <span>🖼️</span><span>${t(lang, 'shareCardBtn')}</span>
+        </button>
+        <button type="button" class="btn-secondary" data-action="export-collection-csv" data-id="${escapeHtml(col.id)}" style="flex:1; min-height:52px; font-size:15px;">
+          <span>📥</span><span>${t(lang, 'exportCsv')} ⭐</span>
+        </button>
+      </div>
+
+      <button type="button" class="btn-secondary" data-action="ask-delete-collection" data-id="${escapeHtml(col.id)}" style="min-height:48px; font-size:15px; color:var(--danger);">
+        <span>🗑️</span><span>${t(lang, 'deleteCollection')}</span>
       </button>
 
       ${renderAddPeopleSheet(col, lang)}
       ${renderConfirmSheet(lang)}
       ${renderShareCardSheet(col, lang)}
+      ${renderHisaabSheet(col, lang)}
+      ${renderReceiptSheet(col, lang)}
+      ${renderProModal(lang)}
 
       <div class="bottom-bar">
-        <button
-          type="button"
-          class="btn-wa"
-          data-action="open-share-screen"
-          data-id="${escapeHtml(col.id)}"
-        >
-          ${WHATSAPP_SVG}
-          <span>${
-            tally.pendingCount > 0
-              ? t(lang, 'remindAllCount', { count: tally.pendingCount })
-              : t(lang, 'remindAll')
-          }</span>
-        </button>
+        ${
+          tally.pendingCount > 0
+            ? `
+          <button
+            type="button"
+            class="btn-wa"
+            data-action="open-share-screen"
+            data-id="${escapeHtml(col.id)}"
+          >
+            ${WHATSAPP_SVG}
+            <span>${t(lang, 'remindAllCount', { count: tally.pendingCount })}</span>
+          </button>
+        `
+            : `
+          <button
+            type="button"
+            class="btn-wa"
+            data-action="share-summary-wa"
+            data-id="${escapeHtml(col.id)}"
+          >
+            ${WHATSAPP_SVG}
+            <span>${t(lang, 'shareSummaryWa')}</span>
+          </button>
+        `
+        }
       </div>
 
       ${renderMarkPaidSheet(col, lang)}
       ${renderUndoToast(lang)}
     </main>
   `;
+}
+
+function renderQrPosterSheet(col, lang) {
+  if (!appContext.qrPosterOpen) return '';
+  return `
+    <div class="scrim" data-action="close-qr-poster">
+      <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:92dvh; overflow-y:auto;">
+        <div class="sheet-handle"></div>
+        <div style="font-size:20px; font-weight:800; margin-bottom:10px;">${t(lang, 'qrPosterTitle')}</div>
+        <canvas id="qr-poster-canvas" width="1080" height="1350" style="width:100%; max-width:340px; aspect-ratio:4/5; display:block; margin:0 auto 12px; border-radius:16px; border:1px solid var(--card-border);" aria-label="${t(lang, 'qrPosterTitle')}"></canvas>
+        ${appContext.qrPosterNotice ? `<div style="font-size:14px; color:var(--green-deep); font-weight:700; margin:6px 0;">${escapeHtml(appContext.qrPosterNotice)}</div>` : ''}
+        <button type="button" class="btn-wa" data-action="share-qr-poster" data-id="${escapeHtml(col.id)}" style="margin-top:8px;">
+          ${WHATSAPP_SVG}<span>${t(lang, 'qrPosterShare')}</span>
+        </button>
+        <button type="button" class="btn-secondary" data-action="close-qr-poster" style="margin-top:10px;">${t(lang, 'closeSheet')}</button>
+      </div>
+    </div>`;
+}
+
+function qrPosterDataFor(col) {
+  const lang = getLang();
+  const tally = computeTally(col);
+  // The poster is shared to the whole group, so it may carry an amount only when every person still pending
+  // owes the same. With different amounts it is an open-amount QR (each payer types their own).
+  const pendingShares = col.people
+    .map((p, idx) => (p.status === 'paid' ? null : getPersonSharePaise(col, p, idx)))
+    .filter((v) => v !== null);
+  const sameForAll = pendingShares.length > 0 && pendingShares.every((v) => v === pendingShares[0]);
+  const sharePaise = sameForAll ? pendingShares[0] : 0;
+  const vpa = appContext.state.settings.vpa || '';
+  const payeeName = appContext.state.settings.payeeName || '';
+  const includeAmount = appContext.qrIncludeAmount && sameForAll && sharePaise > 0;
+  const upiUri = isValidVpa(vpa)
+    ? buildUpiUri({ vpa, payeeName, amountPaise: sharePaise, includeAmount, collectionName: col.title })
+    : '';
+  return {
+    title: col.title,
+    payeeName,
+    vpa,
+    amountStr: includeAmount && sharePaise > 0 ? inr(sharePaise) : t(lang, 'qrPosterOpenAmount'),
+    deadline: col.deadline || '',
+    upiUri,
+    scanLabel: t(lang, 'qrPosterScanNote'),
+    footerText: t(lang, 'shareCardFooter', { link: 'chanda.sakredstudio.ca' })
+  };
+}
+
+function paintQrPosterPreview() {
+  if (!appContext.qrPosterOpen) return;
+  const canvas = typeof document !== 'undefined' ? document.getElementById('qr-poster-canvas') : null;
+  if (!canvas) return;
+  const col = (appContext.state.collections || []).find((c) => c.id === appContext.route.params.id);
+  if (!col) return;
+  drawQrPosterToCanvas(canvas, qrPosterDataFor(col));
 }
 
 function renderShareScreen(collectionId) {
@@ -1251,6 +1532,8 @@ function renderShareScreen(collectionId) {
   if (appContext.shareQueueIndex >= pendingList.length) {
     appContext.shareQueueIndex = 0;
   }
+  const allPendingNudged =
+    pendingList.length > 0 && pendingList.every((p) => appContext.nudgedPersonIds.has(p.id));
   const currentPerson = pendingList[appContext.shareQueueIndex] || null;
   const currentPersonIdxInCol = currentPerson
     ? col.people.findIndex((p) => p.id === currentPerson.id)
@@ -1260,7 +1543,7 @@ function renderShareScreen(collectionId) {
     : tally.perPersonDisplayPaise;
 
   const vpa = appContext.state.settings.vpa || '';
-  const payeeName = appContext.state.settings.payeeName || 'Organizer';
+  const payeeName = appContext.state.settings.payeeName || '';
   const customTemplate = appContext.state.settings.isPro
     ? appContext.state.settings.customNudgeTemplate
     : '';
@@ -1274,12 +1557,14 @@ function renderShareScreen(collectionId) {
     customTemplate
   });
 
+  const hasValidVpa = isValidVpa(vpa);
   let qrContentHtml = '';
-  if (isValidVpa(vpa)) {
+  if (hasValidVpa) {
     const upiUri = buildUpiUri({
       vpa,
       payeeName,
       amountPaise: sharePaise,
+      includeAmount: appContext.qrIncludeAmount,
       collectionName: col.title
     });
     qrContentHtml = renderQrSvg(upiUri, 3);
@@ -1312,7 +1597,7 @@ function renderShareScreen(collectionId) {
         <div class="pending-queue-strip" role="list" aria-label="Pending people queue">
           ${pendingList
             .map((p, i) => {
-              const isCurrent = i === appContext.shareQueueIndex;
+              const isCurrent = !appContext.shareQueueDone && i === appContext.shareQueueIndex;
               const isNudged = appContext.nudgedPersonIds.has(p.id);
               return `
               <button
@@ -1352,26 +1637,42 @@ function renderShareScreen(collectionId) {
           <button
             type="button"
             data-action="copy-vpa"
-            style="font-size:13px; color:var(--ink-muted); font-weight:700; text-align:left; min-height:44px; display:flex; align-items:center;"
+            ${vpa.trim() ? '' : 'disabled'}
+            style="font-size:13px; color:var(--ink-muted); font-weight:700; text-align:left; min-height:44px; display:flex; align-items:center; opacity:${vpa.trim() ? '1' : '0.45'};"
           >
             ${appContext.copiedTarget === 'vpa' ? t(lang, 'copied') : t(lang, 'tapToCopy')}
           </button>
         </div>
 
         <div class="qr-card">
-          <div class="qr-box" data-testid="upi-qr-box">
-            ${qrContentHtml}
+          ${
+            hasValidVpa
+              ? `<button type="button" class="qr-box" data-action="open-qr-poster" data-testid="upi-qr-box" aria-label="${t(lang, 'qrTapEnlarge')}">${qrContentHtml}</button>`
+              : `<div class="qr-box" data-testid="upi-qr-box">${qrContentHtml}</div>`
+          }
+          <div style="font-size:12px; color:var(--ink-muted); font-weight:700; text-align:center;">
+            ${hasValidVpa ? t(lang, 'qrTapEnlarge') : t(lang, 'scanToPay')}
           </div>
-          <div style="font-size:12px; color:var(--ink-muted); font-weight:700;">${t(lang, 'scanToPay')}</div>
         </div>
       </div>
 
+      ${
+        hasValidVpa
+          ? `
+        <label style="display:flex; align-items:center; gap:10px; font-size:13px; font-weight:700; color:var(--ink-soft); padding:2px 4px; cursor:pointer;">
+          <input type="checkbox" data-action="toggle-qr-amount" ${appContext.qrIncludeAmount ? '' : 'checked'} style="width:20px; height:20px; flex-shrink:0;" />
+          <span>${t(lang, 'qrNoFixedAmount')}</span>
+        </label>
+      `
+          : ''
+      }
+
       <div class="summary-link-card">
-        <span style="font-size:22px;">🔗</span>
+        <span style="font-size:22px;">📋</span>
         <div style="flex:1; min-width:0;">
           <div style="font-size:13px; color:var(--link-text-soft); font-weight:700;">${t(lang, 'liveTally')}</div>
           <div style="font-size:15px; font-weight:800; color:var(--link-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-            ${escapeHtml(APP_LINK.replace(/^https?:\/\//, ''))}
+            ${inr(tally.collectedPaise)} / ${inr(tally.totalPaise)} (${tally.paidCount}/${tally.totalCount} ✓)
           </div>
         </div>
         <button type="button" class="copy-pill-btn" data-action="copy-summary">
@@ -1381,7 +1682,7 @@ function renderShareScreen(collectionId) {
 
       <div class="bottom-bar">
         ${
-          currentPerson
+          currentPerson && !(allPendingNudged && appContext.shareQueueDone)
             ? `
           <button
             type="button"
@@ -1398,6 +1699,11 @@ function renderShareScreen(collectionId) {
           </button>
         `
             : `
+          ${
+            allPendingNudged
+              ? `<div style="background:var(--green-tint); color:var(--green-deep); font-size:16px; font-weight:800; text-align:center; padding:12px; border-radius:14px;">${t(lang, 'allPendingNudged')}</div>`
+              : ''
+          }
           <button
             type="button"
             class="btn-wa"
@@ -1405,7 +1711,7 @@ function renderShareScreen(collectionId) {
             data-id="${escapeHtml(col.id)}"
           >
             ${WHATSAPP_SVG}
-            <span>${t(lang, 'sendOnWhatsApp')}</span>
+            <span>${t(lang, 'shareSummaryWa')}</span>
           </button>
         `
         }
@@ -1413,6 +1719,8 @@ function renderShareScreen(collectionId) {
           ${t(lang, 'pendingBatchCaption', { count: pendingList.length })}
         </div>
       </div>
+
+      ${renderQrPosterSheet(col, lang)}
     </main>
   `;
 }
@@ -1589,6 +1897,9 @@ export function renderApp() {
 
   bindEvents(root);
   if (appContext.shareCard) paintShareCardPreview().catch(() => {});
+  if (appContext.qrPosterOpen) paintQrPosterPreview();
+  if (appContext.hisaabSheet) paintHisaabPreview();
+  if (appContext.receiptSheet) paintReceiptPreview();
   scheduleReminderSync();
 }
 
@@ -1611,21 +1922,27 @@ function handleNumpadInput(key) {
   renderApp();
 }
 
-function addDraftPerson(name, phoneStr) {
+function addDraftPerson(name, phoneStr, amountStr = '') {
   const cleanName = String(name || '').trim();
   if (!cleanName) return;
   const { phone, rawPhone } = parsePhone(phoneStr || '');
-  appContext.wizard.people.push({
+  const entry = {
     id: `dp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     name: cleanName,
     phone,
     rawPhone,
     avatarColor: avatarColor(cleanName),
     status: 'pending'
-  });
+  };
+  const customNum = Number(String(amountStr || '').trim());
+  if (Number.isFinite(customNum) && customNum > 0) {
+    entry.amountPaise = rupeesToPaise(customNum);
+    entry.customAmount = true;
+  }
+  appContext.wizard.people.push(entry);
 }
 
-function triggerUndoToast(personName, status) {
+function triggerUndoToast(personName, status, collectionId = '', personId = '') {
   if (appContext.undoToast && appContext.undoToast.timerId) {
     clearTimeout(appContext.undoToast.timerId);
   }
@@ -1636,17 +1953,31 @@ function triggerUndoToast(personName, status) {
     renderApp();
   }, 5000);
 
-  appContext.undoToast = { personName, status, timerId };
+  appContext.undoToast = { personName, status, collectionId, personId, timerId };
 }
 
 async function copyText(text, targetKey) {
+  if (!text) return false;
+  let ok = false;
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       await navigator.clipboard.writeText(text);
+      ok = true;
+    } else if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      ok = Boolean(document.execCommand('copy'));
+      ta.remove();
     }
   } catch {
-    // Fallback ignored in headless
+    ok = false;
   }
+  if (!ok) return false;
   appContext.copiedTarget = targetKey;
   renderApp();
   setTimeout(() => {
@@ -1655,6 +1986,7 @@ async function copyText(text, targetKey) {
       renderApp();
     }
   }, 2000);
+  return true;
 }
 
 function downloadBlob(content, filename, mimeType) {
@@ -1719,6 +2051,144 @@ function bindEvents(root) {
     btn.addEventListener('click', () => {
       appContext.whatsNewVisible = false;
       renderApp();
+    });
+  });
+
+  // Official Hisaab Sheet (Pro)
+  root.querySelectorAll('[data-action="open-hisaab-sheet"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!appContext.state.settings.isPro) {
+        appContext.proSheetOpen = true;
+        appContext.proSheetReason = '';
+        trackPulseEvent(PULSE_EVENTS.PAYWALL_VIEW);
+        renderApp();
+        return;
+      }
+      appContext.hisaabSheet = { collectionId: btn.getAttribute('data-id'), notice: '' };
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="close-hisaab-sheet"]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      if (e.target !== el) return;
+      appContext.hisaabSheet = null;
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="hisaab-share-png"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const col = (appContext.state.collections || []).find((c) => c.id === btn.getAttribute('data-id'));
+      if (!col || !appContext.hisaabSheet) return;
+      const canvas = document.createElement('canvas');
+      try {
+        await fontsReady();
+        const res = await shareOrDownloadHisaabPng(canvas, hisaabModelFor(col));
+        if (res.method !== 'cancelled' && res.method !== 'none') trackPulseEvent(PULSE_EVENTS.HISAAB_EXPORT);
+        if (res.method === 'download' && appContext.hisaabSheet) {
+          appContext.hisaabSheet = { ...appContext.hisaabSheet, notice: t(getLang(), 'shareCardSaved') };
+          renderApp();
+        }
+      } catch {
+        /* ignore */
+      }
+    });
+  });
+
+  root.querySelectorAll('[data-action="hisaab-print-pdf"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const col = (appContext.state.collections || []).find((c) => c.id === btn.getAttribute('data-id'));
+      if (!col) return;
+      const html = renderHisaabPrintHtml(hisaabModelFor(col));
+      const win = window.open('', '_blank');
+      if (win) {
+        win.document.open();
+        win.document.write(html);
+        win.document.close();
+        win.focus();
+        setTimeout(() => win.print(), 250);
+      } else {
+        const slug = (col.title || 'hisaab').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'hisaab';
+        downloadBlob(html, `chanda-hisaab-${slug}.html`, 'text/html;charset=utf-8');
+      }
+      trackPulseEvent(PULSE_EVENTS.HISAAB_EXPORT);
+    });
+  });
+
+  // 1-Tap WhatsApp Payment Receipt Card (Pro)
+  root.querySelectorAll('[data-action="open-receipt-sheet"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!appContext.state.settings.isPro) {
+        appContext.activeSheetPersonId = null;
+        appContext.proSheetOpen = true;
+        appContext.proSheetReason = '';
+        trackPulseEvent(PULSE_EVENTS.PAYWALL_VIEW);
+        renderApp();
+        return;
+      }
+      appContext.activeSheetPersonId = null;
+      appContext.receiptSheet = {
+        collectionId: btn.getAttribute('data-id'),
+        personId: btn.getAttribute('data-person-id'),
+        notice: ''
+      };
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="close-receipt-sheet"]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      if (e.target !== el) return;
+      appContext.receiptSheet = null;
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="receipt-share-wa"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const col = (appContext.state.collections || []).find((c) => c.id === btn.getAttribute('data-id'));
+      const personId = btn.getAttribute('data-person-id');
+      if (!col || !personId || !appContext.receiptSheet) return;
+      const model = receiptModelFor(col, personId);
+      if (!model) return;
+      const canvas = document.createElement('canvas');
+      try {
+        await fontsReady();
+        const res = await shareOrDownloadReceipt(canvas, model);
+        if (res.method !== 'cancelled' && res.method !== 'none') trackPulseEvent(PULSE_EVENTS.RECEIPT_SENT);
+        if (res.method === 'download' && appContext.receiptSheet) {
+          appContext.receiptSheet = { ...appContext.receiptSheet, notice: t(getLang(), 'shareCardSaved') };
+          renderApp();
+        }
+      } catch {
+        /* ignore */
+      }
+    });
+  });
+
+  // Reuse Group / Start next collection with same group (Pro)
+  root.querySelectorAll('[data-action="reuse-group"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!appContext.state.settings.isPro) {
+        appContext.proSheetOpen = true;
+        appContext.proSheetReason = '';
+        trackPulseEvent(PULSE_EVENTS.PAYWALL_VIEW);
+        renderApp();
+        return;
+      }
+      const col = (appContext.state.collections || []).find((c) => c.id === btn.getAttribute('data-id'));
+      if (!col) return;
+      const nextDraft = createDefaultDraft();
+      nextDraft.type = col.type || 'gift';
+      nextDraft.title = col.title || '';
+      nextDraft.titleCustomized = true;
+      nextDraft.amountMode = col.amountMode === 'total' ? 'total' : 'perPerson';
+      const basePaise = nextDraft.amountMode === 'total' ? col.totalTargetPaise : col.amountPerPersonPaise;
+      nextDraft.amountStr = String(Math.max(1, Math.round((basePaise || 50000) / 100)));
+      nextDraft.people = duplicateGroupForNewCollection(col);
+      appContext.wizard = nextDraft;
+      navigate('#create');
     });
   });
 
@@ -1798,11 +2268,72 @@ function bindEvents(root) {
     });
   });
 
+  root.querySelectorAll('[data-action="dismiss-play-banner"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appContext.playBannerDismissed = true;
+      try { sessionStorage.setItem('chanda.playBannerDismissed', '1'); } catch { /* ignore */ }
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="toggle-show-archived"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appContext.showArchived = !appContext.showArchived;
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="toggle-archive-collection"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-id');
+      const col = (appContext.state.collections || []).find((c) => c.id === id);
+      if (!col) return;
+      const nextStatus = col.status === 'archived' ? 'active' : 'archived';
+      try {
+        appContext.state = setCollectionStatus(appContext.state, id, nextStatus);
+      } catch (err) {
+        if (err && err.code === 'PRO_LIMIT_REACHED') {
+          appContext.proSheetOpen = true;
+          appContext.proSheetReason = 'limit';
+          trackPulseEvent(PULSE_EVENTS.PAYWALL_VIEW);
+          renderApp();
+          return;
+        }
+        throw err;
+      }
+      if (nextStatus === 'archived') {
+        navigate('#home');
+      } else {
+        renderApp();
+      }
+    });
+  });
+
+  root.querySelectorAll('[data-action="export-collection-csv"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!appContext.state.settings.isPro) {
+        appContext.proSheetOpen = true;
+        appContext.proSheetReason = '';
+        trackPulseEvent(PULSE_EVENTS.PAYWALL_VIEW);
+        renderApp();
+        return;
+      }
+      const id = btn.getAttribute('data-id');
+      const col = (appContext.state.collections || []).find((c) => c.id === id);
+      if (!col) return;
+      const csv = exportCollectionsCsv([col]);
+      const slug = (col.title || 'chanda').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'collection';
+      downloadBlob(csv, `chanda-${slug}.csv`, 'text/csv;charset=utf-8');
+      trackPulseEvent(PULSE_EVENTS.HISAAB_EXPORT);
+    });
+  });
+
   root.querySelectorAll('[data-action="start-new-collection"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (!canCreateCollection(appContext.state)) {
         appContext.proSheetOpen = true;
         appContext.proSheetReason = 'limit';
+        trackPulseEvent(PULSE_EVENTS.PAYWALL_VIEW);
         renderApp();
         return;
       }
@@ -1829,6 +2360,7 @@ function bindEvents(root) {
       appContext.proSheetReason = '';
       appContext.billingNotice = '';
       appContext.billingReason = '';
+      trackPulseEvent(PULSE_EVENTS.PAYWALL_VIEW);
       renderApp();
     });
   });
@@ -1848,6 +2380,7 @@ function bindEvents(root) {
     el.addEventListener('click', async () => {
       if (appContext.billingBusy) return;
       const lang = getLang();
+      trackPulseEvent(PULSE_EVENTS.BUY_TAP);
       appContext.billingBusy = true;
       appContext.billingNotice = '';
       renderApp();
@@ -1856,6 +2389,7 @@ function bindEvents(root) {
         await buyPro();
         appContext.state = updateSettings(appContext.state, { isPro: true });
         appContext.billingNotice = t(lang, 'proActive');
+        trackPulseEvent(PULSE_EVENTS.PURCHASE_OK);
       } catch (e) {
         const cancelled = e && e.code === 'cancelled';
         appContext.billingNotice = t(lang, cancelled ? 'purchaseCancelled' : 'purchaseFailed');
@@ -1947,7 +2481,7 @@ function bindEvents(root) {
   // Add people to an existing collection
   root.querySelectorAll('[data-action="open-add-people"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      appContext.addDraft = { name: '', phone: '', people: [], message: '' };
+      appContext.addDraft = { name: '', phone: '', amount: '', people: [], message: '' };
       appContext.addPeopleOpen = true;
       renderApp();
       const el = document.getElementById('add-name-input');
@@ -1971,16 +2505,25 @@ function bindEvents(root) {
   if (addForm) {
     const n = root.querySelector('#add-name-input');
     const p = root.querySelector('#add-phone-input');
+    const a = root.querySelector('#add-amount-input');
     if (n) n.addEventListener('input', (e) => { appContext.addDraft.name = e.target.value; });
     if (p) p.addEventListener('input', (e) => { appContext.addDraft.phone = e.target.value; });
+    if (a) a.addEventListener('input', (e) => { appContext.addDraft.amount = e.target.value; });
     addForm.addEventListener('submit', (e) => {
       e.preventDefault();
       const name = appContext.addDraft.name.trim();
       if (!name) return;
       const { phone, rawPhone } = parsePhone(appContext.addDraft.phone);
-      appContext.addDraft.people.push({ name, phone, rawPhone, avatarColor: avatarColor(name) });
+      const entry = { name, phone, rawPhone, avatarColor: avatarColor(name) };
+      const customNum = Number(String(appContext.addDraft.amount || '').trim());
+      if (Number.isFinite(customNum) && customNum > 0) {
+        entry.amountPaise = rupeesToPaise(customNum);
+        entry.customAmount = true;
+      }
+      appContext.addDraft.people.push(entry);
       appContext.addDraft.name = '';
       appContext.addDraft.phone = '';
+      appContext.addDraft.amount = '';
       renderApp();
       const el = document.getElementById('add-name-input');
       if (el) el.focus();
@@ -2141,6 +2684,7 @@ function bindEvents(root) {
   if (manualForm) {
     const nameInput = root.querySelector('#person-name-input');
     const phoneInput = root.querySelector('#person-phone-input');
+    const amountInput = root.querySelector('#person-amount-input');
     if (nameInput) {
       nameInput.addEventListener('input', (e) => {
         appContext.wizard.draftName = e.target.value;
@@ -2151,26 +2695,23 @@ function bindEvents(root) {
         appContext.wizard.draftPhone = e.target.value;
       });
     }
+    if (amountInput) {
+      amountInput.addEventListener('input', (e) => {
+        appContext.wizard.draftAmount = e.target.value;
+      });
+    }
     manualForm.addEventListener('submit', (e) => {
       e.preventDefault();
       if (!appContext.wizard.draftName.trim()) return;
-      addDraftPerson(appContext.wizard.draftName, appContext.wizard.draftPhone);
+      addDraftPerson(appContext.wizard.draftName, appContext.wizard.draftPhone, appContext.wizard.draftAmount);
       appContext.wizard.draftName = '';
       appContext.wizard.draftPhone = '';
+      appContext.wizard.draftAmount = '';
       renderApp();
       const nextName = document.getElementById('person-name-input');
       if (nextName) nextName.focus();
     });
   }
-
-  root.querySelectorAll('[data-action="quick-add-12"]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      for (const c of QUICK_SAMPLE_CONTACTS) {
-        addDraftPerson(c.name, c.phone);
-      }
-      renderApp();
-    });
-  });
 
   root.querySelectorAll('[data-action="remove-draft-person"]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2220,6 +2761,7 @@ function bindEvents(root) {
   root.querySelectorAll('[data-action="open-mark-sheet"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       appContext.activeSheetPersonId = btn.getAttribute('data-person-id');
+      appContext.markPaidAmountStr = '';
       renderApp();
     });
   });
@@ -2227,9 +2769,17 @@ function bindEvents(root) {
   root.querySelectorAll('[data-action="close-mark-sheet"]').forEach((el) => {
     el.addEventListener('click', () => {
       appContext.activeSheetPersonId = null;
+      appContext.markPaidAmountStr = '';
       renderApp();
     });
   });
+
+  const markAmountInput = root.querySelector('#mark-paid-amount-input');
+  if (markAmountInput) {
+    markAmountInput.addEventListener('input', (e) => {
+      appContext.markPaidAmountStr = e.target.value;
+    });
+  }
 
   root.querySelectorAll('[data-action="confirm-mark-paid"]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2237,20 +2787,32 @@ function bindEvents(root) {
       const personId = btn.getAttribute('data-person-id');
       const method = btn.getAttribute('data-method') || 'cash';
       const col = (appContext.state.collections || []).find((c) => c.id === collectionId);
-      const person = col?.people.find((p) => p.id === personId);
+      const personIdx = col ? col.people.findIndex((p) => p.id === personId) : -1;
+      const person = personIdx >= 0 ? col.people[personIdx] : null;
       if (!col || !person) return;
       const wasPaid = person.status === 'paid';
+      const defaultSharePaise = getPersonSharePaise(col, person, personIdx);
+      const enteredNum = Number(String(appContext.markPaidAmountStr || '').trim());
+      const customPaise =
+        appContext.markPaidAmountStr.trim() !== '' &&
+        Number.isFinite(enteredNum) &&
+        enteredNum > 0 &&
+        rupeesToPaise(enteredNum) !== defaultSharePaise
+          ? rupeesToPaise(enteredNum)
+          : undefined;
 
       appContext.state = setPersonPaymentStatus(appContext.state, {
         collectionId,
         personId,
         status: 'paid',
-        method
+        method,
+        amountPaise: customPaise
       });
       trackPaymentMarked(collectionId, wasPaid); // anonymous count, real collections only (lib/pulse-track.js)
       appContext.activeSheetPersonId = null;
+      appContext.markPaidAmountStr = '';
       appContext.justPaidPersonId = personId;
-      triggerUndoToast(person.name, 'paid');
+      triggerUndoToast(person.name, 'paid', collectionId, personId);
       renderApp();
     });
   });
@@ -2293,8 +2855,14 @@ function bindEvents(root) {
   root.querySelectorAll('[data-action="open-share-screen"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.getAttribute('data-id');
-      appContext.shareQueueIndex = 0;
-      appContext.nudgedPersonIds = new Set();
+      appContext.nudgedPersonIds = loadNudgedIds(id);
+      const col = (appContext.state.collections || []).find((c) => c.id === id);
+      const pendingList = col ? computeTally(col).pendingPeople : [];
+      const firstUnnudged = pendingList.findIndex((p) => !appContext.nudgedPersonIds.has(p.id));
+      appContext.shareQueueIndex = firstUnnudged >= 0 ? firstUnnudged : 0;
+      appContext.shareQueueDone = pendingList.length > 0 && firstUnnudged === -1;
+      appContext.qrPosterOpen = false;
+      appContext.qrPosterNotice = '';
       navigate(`#share/${id}`);
     });
   });
@@ -2303,6 +2871,7 @@ function bindEvents(root) {
   root.querySelectorAll('[data-action="back-to-detail"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.getAttribute('data-id');
+      appContext.qrPosterOpen = false;
       navigate(`#detail/${id}`);
     });
   });
@@ -2310,7 +2879,60 @@ function bindEvents(root) {
   root.querySelectorAll('[data-action="select-share-person"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       appContext.shareQueueIndex = Number(btn.getAttribute('data-index')) || 0;
+      appContext.shareQueueDone = false;
       renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="toggle-qr-amount"]').forEach((box) => {
+    box.addEventListener('change', () => {
+      appContext.qrIncludeAmount = !box.checked;
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="open-qr-poster"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appContext.qrPosterOpen = true;
+      appContext.qrPosterNotice = '';
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="close-qr-poster"]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      if (e.target !== el) return;
+      appContext.qrPosterOpen = false;
+      appContext.qrPosterNotice = '';
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="share-qr-poster"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const col = (appContext.state.collections || []).find((c) => c.id === btn.getAttribute('data-id'));
+      if (!col) return;
+      const canvas = document.createElement('canvas');
+      const data = qrPosterDataFor(col);
+      await fontsReady();
+      drawQrPosterToCanvas(canvas, data);
+      try {
+        const blob = await canvasToPngBlob(canvas);
+        const slug = (col.title || 'chanda').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'upi-qr';
+        const res = await shareOrDownloadBlob({
+          blob,
+          filename: `chanda-qr-${slug}.png`,
+          title: col.title,
+          text: `${col.title} — UPI: ${data.vpa}\n${APP_LINK}`
+        });
+        trackPulseEvent(PULSE_EVENTS.WA_SENT);
+        if (res.method === 'download') {
+          appContext.qrPosterNotice = t(getLang(), 'shareCardSaved');
+          renderApp();
+        }
+      } catch {
+        /* nothing to share */
+      }
     });
   });
 
@@ -2324,7 +2946,8 @@ function bindEvents(root) {
 
   root.querySelectorAll('[data-action="copy-vpa"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const vpa = appContext.state.settings.vpa || '';
+      const vpa = (appContext.state.settings.vpa || '').trim();
+      if (!vpa) return;
       copyText(vpa, 'vpa');
     });
   });
@@ -2368,10 +2991,25 @@ function bindEvents(root) {
       });
       const href = waLink(person.phone || '', msg);
       window.open(href, '_blank', 'noopener,noreferrer');
+      trackPulseEvent(PULSE_EVENTS.WA_SENT);
 
       appContext.nudgedPersonIds.add(person.id);
-      if (pendingList.length > 1) {
-        appContext.shareQueueIndex = (appContext.shareQueueIndex + 1) % pendingList.length;
+      saveNudgedIds(col.id, appContext.nudgedPersonIds);
+
+      // Advance to next un-nudged pending person without looping infinitely
+      let nextIdx = -1;
+      for (let step = 1; step <= pendingList.length; step += 1) {
+        const cand = (appContext.shareQueueIndex + step) % pendingList.length;
+        if (!appContext.nudgedPersonIds.has(pendingList[cand].id)) {
+          nextIdx = cand;
+          break;
+        }
+      }
+      if (nextIdx >= 0) {
+        appContext.shareQueueIndex = nextIdx;
+        appContext.shareQueueDone = false;
+      } else {
+        appContext.shareQueueDone = true;
       }
       renderApp();
     });
@@ -2389,6 +3027,7 @@ function bindEvents(root) {
         vpa: appContext.state.settings.vpa || ''
       });
       window.open(waLink('', summary), '_blank', 'noopener,noreferrer');
+      trackPulseEvent(PULSE_EVENTS.WA_SENT);
     });
   });
 
@@ -2451,20 +3090,14 @@ function bindEvents(root) {
     btn.addEventListener('click', () => {
       if (!appContext.state.settings.isPro) {
         appContext.proSheetOpen = true;
+        appContext.proSheetReason = '';
+        trackPulseEvent(PULSE_EVENTS.PAYWALL_VIEW);
         renderApp();
         return;
       }
-      const rows = ['Collection,Person,Phone,Status,Method,PaidAt'];
-      for (const col of appContext.state.collections) {
-        for (const p of col.people) {
-          rows.push(
-            [col.title, p.name, p.phone || '', p.status, p.method || '', p.paidAt || '']
-              .map((v) => `"${String(v).replace(/"/g, '""')}"`)
-              .join(',')
-          );
-        }
-      }
-      downloadBlob(rows.join('\n'), 'chanda-export.csv', 'text/csv');
+      const csv = exportCollectionsCsv(appContext.state.collections);
+      downloadBlob(csv, 'chanda-export.csv', 'text/csv;charset=utf-8');
+      trackPulseEvent(PULSE_EVENTS.HISAAB_EXPORT);
     });
   });
 
@@ -2488,6 +3121,19 @@ async function boot() {
   }
   appContext.route = parseHash(window.location.hash);
   appContext.inPlayApp = detectPlayApp();
+  try {
+    appContext.playBannerDismissed = sessionStorage.getItem('chanda.playBannerDismissed') === '1';
+  } catch {
+    appContext.playBannerDismissed = false;
+  }
+  if (appContext.route.name === 'share' && appContext.route.params.id) {
+    appContext.nudgedPersonIds = loadNudgedIds(appContext.route.params.id);
+    const shareCol = (appContext.state.collections || []).find((c) => c.id === appContext.route.params.id);
+    const sharePending = shareCol ? computeTally(shareCol).pendingPeople : [];
+    const firstUnnudged = sharePending.findIndex((p) => !appContext.nudgedPersonIds.has(p.id));
+    appContext.shareQueueIndex = firstUnnudged >= 0 ? firstUnnudged : 0;
+    appContext.shareQueueDone = sharePending.length > 0 && firstUnnudged === -1;
+  }
   const wn = whatsNewAction(appContext.state);
   if (wn !== 'none') {
     // Stamp right away: the line shows in this session only, once per version, never on a first run.

@@ -73,3 +73,8 @@ test('wa: no UPI ID configured -> message has no UPI line and app.js has no fall
   const fallbackVpa = appJs.match(/\|\|\s*'[^']*@[^']*'/g);
   assert.equal(fallbackVpa, null, `app.js must never fall back to a hard-coded UPI ID: ${fallbackVpa}`);
 });
+
+test('wa: APP_LINK points directly to Google Play Store listing', () => {
+  assert.equal(APP_LINK, 'https://play.google.com/store/apps/details?id=com.sakredstudio.chanda');
+  assert.ok(SHARE_LINE.includes('play.google.com/store/apps/details?id=com.sakredstudio.chanda'));
+});

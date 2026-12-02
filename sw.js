@@ -2,7 +2,7 @@
 
 // Cache-first shell: installed phones only pick up a new release when this name changes.
 // BUMP THIS ON EVERY DEPLOY (v4 = 2026-10-24 delete/add people/wipe/dark theme).
-const CACHE_NAME = 'chanda-shell-v12'; // v12 = 2026-11-29 billing: purchases acknowledged with Google, buy button only when Play returns the product, samples never use a free slot
+const CACHE_NAME = 'chanda-shell-v13'; // v13 = 2026-12-01 Treasurer Pack Pro (Hisaab sheet, WA receipt card, reuse group, variable amounts) + UPI QR poster & Play viral fixes
 // (v10 = 2026-11-26 progress picture, feedback + what's new, organiser reminder)
 // (v9 = 2026-11-25 rating card (lib/nudges.js), share tags)
 
@@ -27,6 +27,8 @@ const APP_SHELL_ASSETS = [
   './lib/whatsnew.js',
   './lib/canvas-share.js',
   './lib/share-card.js',
+  './lib/hisaab-report.js',
+  './lib/receipt-card.js',
   './lib/notify.js',
   './lib/pulse-track.js',
   './pulse.js',

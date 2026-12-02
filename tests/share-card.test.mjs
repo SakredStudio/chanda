@@ -26,9 +26,34 @@ test('share card: counts only by default (no names, no amounts)', () => {
   const all = JSON.stringify(m);
   assert.ok(!all.includes('Person'), 'no member names in the default model');
   assert.ok(!/₹|501/.test(all), 'no amounts in the model');
-  assert.equal(m.shareText, 'Diwali chanda: 12 of 20 paid\nhttps://chanda.sakredstudio.ca');
+  assert.equal(m.shareText, 'Diwali chanda: 12 of 20 paid\nhttps://play.google.com/store/apps/details?id=com.sakredstudio.chanda');
   assert.equal(m.filename, 'chanda-diwali-chanda.png');
   assert.ok(Math.abs(m.progress - 0.6) < 1e-9);
+});
+
+test('share card: includes deadline when set and scales down wide Hindi/Hinglish headline', () => {
+  const withDeadline = { ...col, deadline: '25 October' };
+  const m = buildShareCardModel(withDeadline, { tr: tr('hi') });
+  assert.equal(m.deadline, '25 October');
+  const calls = [];
+  const fonts = [];
+  let curFont = '';
+  const base = {
+    fillText: (s, x, y, maxW) => calls.push({ s, maxW, font: curFont }),
+    measureText: (s) => ({ width: String(s).length * 70 }) // wide enough to force scaling down
+  };
+  const ctx = new Proxy(base, {
+    get: (o, k) => (k in o ? o[k] : () => {}),
+    set: (o, k, v) => { if (k === 'font') { curFont = v; fonts.push(v); } return true; }
+  });
+  const canvas = { getContext: () => ctx };
+  drawShareCardToCanvas(canvas, m);
+  assert.ok(calls.some((c) => c.s === '📅 25 October'));
+  const headlineCall = calls.find((c) => c.s === m.headline);
+  assert.ok(headlineCall, 'headline drawn');
+  assert.equal(headlineCall.maxW, 920);
+  const pxMatch = headlineCall.font.match(/(\d+)px/);
+  assert.ok(pxMatch && Number(pxMatch[1]) < 104, `expected headline font scaled below 104px, got ${headlineCall.font}`);
 });
 
 test('share card: names only when the organiser opts in', () => {

@@ -146,3 +146,13 @@ test('billing: a failed purchase carries the reason Google Play gave', async () 
   class PaymentRequest { async show() { const e = new Error('bridge missing'); e.name = 'NotSupportedError'; throw e; } }
   await assert.rejects(buyPro({ getDigitalGoodsService: async () => svc, PaymentRequest }), (e) => e.code === 'show_failed' && e.reason === 'NotSupportedError');
 });
+
+test('billing: no typed-in price anywhere; the only price shown is the one Google Play returns', async () => {
+  assert.equal(billing.FALLBACK_DISPLAY_PRICE, undefined);
+  const { readFile } = await import('node:fs/promises');
+  const files = ['app.js', 'lib/billing.js', 'index.html', 'i18n/en.json', 'i18n/hi.json', 'i18n/hinglish.json'];
+  for (const f of files) {
+    const src = await readFile(new URL(`../${f}`, import.meta.url), 'utf8');
+    assert.ok(!/₹\s?(99|149)\b/.test(src), `${f} must not contain a hard-coded Pro price`);
+  }
+});

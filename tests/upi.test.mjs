@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isValidVpa, build, renderQrSvg } from '../lib/upi.js';
+import { isValidVpa, build, renderQrSvg, drawQrPosterToCanvas } from '../lib/upi.js';
 
 test('upi.isValidVpa: validates something@handle loosely', () => {
   assert.equal(isValidVpa('rahul@okaxis'), true);
@@ -54,4 +54,48 @@ test('upi.renderQrSvg: renders a valid SVG QR code from UPI URI', () => {
   const svg = renderQrSvg(uri);
   assert.ok(svg.startsWith('<svg'));
   assert.ok(svg.includes('</svg>'));
+});
+
+test('upi.build: includeAmount=false omits am=; a blank payee name still sends pn (required by UPI)', () => {
+  const noAmt = build({
+    vpa: 'rahul@okaxis',
+    payeeName: '',
+    amountPaise: 50100,
+    includeAmount: false,
+    collectionName: 'Diwali Pooja'
+  });
+  assert.equal(noAmt, 'upi://pay?pa=rahul@okaxis&pn=Organizer&cu=INR&tn=Diwali%20Pooja');
+  assert.ok(!noAmt.includes('am='));
+});
+
+test('upi.build: a zero amount is never sent as am=0', () => {
+  const zero = build({ vpa: 'rahul@okaxis', payeeName: 'Rahul', amountPaise: 0, collectionName: 'Pooja' });
+  assert.equal(zero, 'upi://pay?pa=rahul@okaxis&pn=Rahul&cu=INR&tn=Pooja');
+});
+
+test('upi.drawQrPosterToCanvas: draws title, vpa, amount, deadline, and QR modules on stub canvas', () => {
+  const texts = [];
+  let rects = 0;
+  const base = {
+    fillText: (s) => texts.push(s),
+    fillRect: () => { rects += 1; }
+  };
+  const ctx = new Proxy(base, { get: (o, k) => (k in o ? o[k] : () => {}), set: () => true });
+  const canvas = { getContext: () => ctx };
+  const uri = build({ vpa: 'rahul@okaxis', includeAmount: false, collectionName: 'Diwali' });
+  drawQrPosterToCanvas(canvas, {
+    title: 'Diwali Pooja',
+    payeeName: 'Rahul Sharma',
+    vpa: 'rahul@okaxis',
+    amountStr: '₹501',
+    deadline: '25 Oct',
+    upiUri: uri
+  });
+  assert.equal(canvas.width, 1080);
+  assert.equal(canvas.height, 1350);
+  assert.ok(texts.includes('Diwali Pooja'));
+  assert.ok(texts.includes('rahul@okaxis'));
+  assert.ok(texts.includes('Rahul Sharma'));
+  assert.ok(texts.includes('📅 25 Oct'));
+  assert.ok(rects > 100, 'expected QR dark modules drawn via fillRect');
 });
