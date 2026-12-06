@@ -54,4 +54,52 @@ test('receipt-card: drawReceiptCardToCanvas draws 1080x1080 receipt on stub canv
   assert.ok(texts.includes('₹501'));
   assert.ok(texts.includes('Diwali Pooja'));
   assert.ok(texts.some((s) => s.includes('Priya Sharma')));
+  assert.ok(!texts.some((s) => String(s).includes('PREVIEW')));
+});
+
+test('receipt-card: preview mode draws diagonal PREVIEW watermark and Pro does not', () => {
+  const m = buildReceiptModel(col, col.people[0], 0, { organizerName: 'Rahul Sharma', tr: tr('en') });
+  const previewTexts = [];
+  const previewCtx = new Proxy(
+    {
+      fillText: (s) => previewTexts.push(String(s)),
+      measureText: (s) => ({ width: String(s).length * 20 })
+    },
+    { get: (o, k) => (k in o ? o[k] : () => {}), set: () => true }
+  );
+  drawReceiptCardToCanvas({ getContext: () => previewCtx }, m, { preview: true });
+  assert.ok(previewTexts.some((s) => s.includes('PREVIEW')), 'Preview receipt must draw PREVIEW watermark');
+  assert.ok(previewTexts.some((s) => s.includes('Priya Sharma')));
+});
+
+test('receipt-card: S6 part payment receipt shows partialNote only for partial status across all 3 languages', () => {
+  const paidModel = buildReceiptModel(col, col.people[0], 0, { organizerName: 'Rahul', tr: tr('en') });
+  assert.equal(paidModel.partialNote, '');
+  assert.equal(paidModel.isPartial, false);
+
+  const partialCol = {
+    ...col,
+    people: [
+      { id: 'p2', name: 'Verma ji', status: 'partial', method: 'cash', paidPaise: 30000, paidAt: '2026-12-06T10:00:00Z' }
+    ]
+  };
+  const enModel = buildReceiptModel(partialCol, partialCol.people[0], 0, { organizerName: 'Rahul', tr: tr('en') });
+  assert.equal(enModel.isPartial, true);
+  assert.equal(enModel.amountStr, '₹300');
+  assert.equal(enModel.partialNote, 'Part payment · ₹201 left');
+  assert.ok(enModel.shareText.includes('Part payment · ₹201 left'));
+
+  const hiModel = buildReceiptModel(partialCol, partialCol.people[0], 0, { organizerName: 'Rahul', tr: tr('hi') });
+  assert.equal(hiModel.partialNote, 'आंशिक भुगतान · ₹201 बाकी');
+
+  const hinglishModel = buildReceiptModel(partialCol, partialCol.people[0], 0, { organizerName: 'Rahul', tr: tr('hinglish') });
+  assert.equal(hinglishModel.partialNote, 'Part payment · ₹201 baaki');
+
+  const texts = [];
+  const ctx = new Proxy(
+    { fillText: (s) => texts.push(String(s)), measureText: (s) => ({ width: String(s).length * 20 }) },
+    { get: (o, k) => (k in o ? o[k] : () => {}), set: () => true }
+  );
+  drawReceiptCardToCanvas({ getContext: () => ctx }, enModel);
+  assert.ok(texts.includes('Part payment · ₹201 left'));
 });

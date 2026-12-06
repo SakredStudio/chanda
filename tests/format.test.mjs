@@ -4,6 +4,7 @@ import {
   inr,
   rupeesToPaise,
   paiseToRupees,
+  parseMarkPaidRupees,
   avatarColor,
   avatarInitial,
   typeEmoji,
@@ -37,4 +38,15 @@ test('format: avatarColor and avatarInitial', () => {
   assert.equal(avatarInitial('अमित कुमार'), 'अ');
   assert.equal(typeEmoji('festival'), '🪔');
   assert.equal(typeEmoji('gift'), '🎁');
+});
+
+test('format: S3 parseMarkPaidRupees rejects zero, empty, negative, and invalid input', () => {
+  assert.deepEqual(parseMarkPaidRupees('500'), { ok: true, paise: 50000 });
+  assert.deepEqual(parseMarkPaidRupees('250.5'), { ok: true, paise: 25050 });
+  assert.deepEqual(parseMarkPaidRupees('0'), { ok: false, paise: 0 });
+  assert.deepEqual(parseMarkPaidRupees('0.00'), { ok: false, paise: 0 });
+  assert.deepEqual(parseMarkPaidRupees(''), { ok: false, paise: 0 });
+  assert.deepEqual(parseMarkPaidRupees('   '), { ok: false, paise: 0 });
+  assert.deepEqual(parseMarkPaidRupees('-10'), { ok: false, paise: 0 });
+  assert.deepEqual(parseMarkPaidRupees('abc'), { ok: false, paise: 0 });
 });

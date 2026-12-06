@@ -22,17 +22,35 @@ import {
   clearUndo,
   exportBackupJson,
   importBackupJson,
-  exportCollectionsCsv
+  exportCollectionsCsv,
+  editPerson,
+  removePerson,
+  editCollection,
+  collectionHasPayments,
+  MAX_NOTE_LENGTH
 } from './lib/store.js';
 import {
   inr,
   rupeesToPaise,
+  parseMarkPaidRupees,
   avatarColor,
   avatarInitial,
   typeEmoji
 } from './lib/format.js';
-import { computeTally, getPersonSharePaise, getPersonPaidPaise } from './lib/tally.js';
-import { parsePhone } from './lib/phone.js';
+import { computeTally, getPersonSharePaise, getPersonPaidPaise, getPersonRemainingPaise } from './lib/tally.js';
+import {
+  defaultPeopleTab,
+  countPeopleTabs,
+  filterAndSortPeople,
+  shouldShowSearch
+} from './lib/people-view.js';
+import {
+  parsePhone,
+  guessCountryCodeFromLocale,
+  normalizeCountryCode,
+  COMMON_COUNTRY_CODES
+} from './lib/phone.js';
+import { parsePeopleList } from './lib/paste-list.js';
 import {
   link as waLink,
   buildNudgeMessage,
@@ -46,12 +64,13 @@ import {
   hasProPurchase,
   buyPro,
   hasPlayBridge,
-  acknowledgeOwned
+  acknowledgeOwned,
+  shouldAutoRetryBilling
 } from './lib/billing.js';
 import { rateNudgeDue } from './lib/nudges.js';
 import { APP_VERSION, feedbackHref, FEEDBACK_EMAIL, whatsNewAction } from './lib/whatsnew.js';
 import { buildShareCardModel, drawShareCardToCanvas, shareOrDownloadCard } from './lib/share-card.js';
-import { buildHisaabModel, renderHisaabPrintHtml, drawHisaabPngToCanvas, shareOrDownloadHisaabPng } from './lib/hisaab-report.js';
+import { buildHisaabModel, renderHisaabPrintFragment, drawHisaabPngToCanvas, shareOrDownloadHisaabPng } from './lib/hisaab-report.js';
 import { buildReceiptModel, drawReceiptCardToCanvas, shareOrDownloadReceipt } from './lib/receipt-card.js';
 import { loadBrandMark, canvasToPngBlob, shareOrDownloadBlob } from './lib/canvas-share.js';
 import { trackPaymentMarked, trackPulseEvent, PULSE_EVENTS } from './lib/pulse-track.js';
@@ -85,6 +104,7 @@ export function createDefaultDraft() {
     draftName: '',
     draftPhone: '',
     draftAmount: '',
+    draftNote: '',
     contactMessage: ''
   };
 }
@@ -97,9 +117,12 @@ export const appContext = {
   billingReason: '',
   wizard: createDefaultDraft(),
   activeSheetPersonId: null,
-  markPaidAmountStr: '',
+  markPaidAmountStr: null,
+  markPaidError: '',
   justPaidPersonId: null,
   undoToast: null,
+  detailTabByCol: {},
+  detailSearch: '',
   shareQueueIndex: 0,
   shareQueueDone: false,
   nudgedPersonIds: new Set(),
@@ -116,9 +139,14 @@ export const appContext = {
   billingAvailable: false,
   proPrice: null,
   billingBusy: false,
+  billingRetrying: false,
   billingNotice: '',
   addPeopleOpen: false,
-  addDraft: { name: '', phone: '', amount: '', people: [], message: '' },
+  addDraft: { name: '', phone: '', amount: '', note: '', people: [], message: '' },
+  pasteSheet: null, // { target: 'wizard' | 'add', text: '', rows: null, checked: [], notice: '' }
+  editPersonSheet: null,
+  editCollectionSheet: null,
+  moreSheetOpen: false,
   confirm: null,
   inPlayApp: false, // running inside the Play-installed app (TWA), not a browser tab
   whatsNewVisible: false, // one "what's new" line, once per version (lib/whatsnew.js)
@@ -209,23 +237,103 @@ function renderWhatsNew(lang) {
     </div>`;
 }
 
-/** Official Hisaab Sheet modal (Pro): preview PNG + Share to WhatsApp + Print / Save PDF. */
+function maybeRetryBilling() {
+  if (!shouldAutoRetryBilling({
+    isPro: Boolean(appContext.state?.settings?.isPro),
+    billingAvailable: Boolean(appContext.billingAvailable),
+    retrying: Boolean(appContext.billingRetrying)
+  })) {
+    return;
+  }
+  appContext.billingRetrying = true;
+  initBilling()
+    .finally(() => {
+      appContext.billingRetrying = false;
+      renderApp();
+    });
+}
+
+function openProModal(reason = '') {
+  appContext.proSheetOpen = true;
+  appContext.proSheetReason = reason;
+  appContext.billingNotice = '';
+  appContext.billingReason = '';
+  trackPulseEvent(PULSE_EVENTS.PAYWALL_VIEW);
+  maybeRetryBilling();
+  renderApp();
+}
+
+/** Shared Play Billing CTA block used by Pro modal and live Hisaab/Receipt previews. */
+function renderBillingActionBlock(lang, { ctaKey = 'unlockCta', ctaPlainKey = 'unlockCtaPlain', showOneTimeLine = true } = {}) {
+  const noticeHtml = appContext.billingNotice
+    ? `<div style="font-size:15px; font-weight:700; color:var(--pending-text); margin:0 0 10px;">${escapeHtml(appContext.billingNotice)}</div>`
+    : '';
+  const reasonHtml = appContext.billingReason
+    ? `<div style="font-size:12px; font-weight:600; color:var(--ink-muted); margin:-6px 0 10px;">${escapeHtml(appContext.billingReason)}</div>`
+    : '';
+  const subNote = showOneTimeLine
+    ? `<div style="font-size:13px; color:var(--ink-muted); font-weight:700; text-align:center; margin-top:8px;">${t(lang, 'oneTimeNoSub')}</div>`
+    : '';
+
+  if (appContext.state.settings.isPro) {
+    return `${noticeHtml}<div style="font-size:17px; font-weight:800; color:var(--green-deep); margin:0 0 12px;">${t(lang, 'proActive')}</div>`;
+  }
+  if (appContext.billingAvailable) {
+    return `
+      ${noticeHtml}${reasonHtml}
+      <button type="button" class="btn-primary" data-action="buy-pro" ${appContext.billingBusy ? 'disabled' : ''}>
+        ⭐ ${appContext.proPrice ? t(lang, ctaKey, { price: escapeHtml(appContext.proPrice) }) : t(lang, ctaPlainKey)}
+      </button>
+      ${subNote}
+      <button type="button" class="btn-secondary" data-action="restore-pro" style="margin-top:10px;" ${appContext.billingBusy ? 'disabled' : ''}>
+        ${t(lang, 'restorePro')}
+      </button>`;
+  }
+  if (appContext.inPlayApp) {
+    return `
+      ${noticeHtml}${reasonHtml}
+      <p style="font-size:14px; color:var(--ink-muted); margin:0 0 10px; font-weight:600;">${t(lang, 'playNoAnswer')}</p>
+      <button type="button" class="btn-primary" data-action="retry-billing" ${appContext.billingBusy ? 'disabled' : ''}>
+        ${t(lang, 'tryAgain')}
+      </button>
+      ${subNote}`;
+  }
+  return `
+    ${noticeHtml}${reasonHtml}
+    <p style="font-size:14px; color:var(--ink-muted); margin:0 0 10px; font-weight:600;">${t(lang, 'proWebNote')}</p>
+    <a class="btn-primary" data-action="open-play-listing" href="${PLAY_LISTING_URL}" target="_blank" rel="noopener" style="text-decoration:none;">
+      ${t(lang, 'openInPlay')}
+    </a>
+    ${subNote}`;
+}
+
+/** Official Hisaab Sheet modal (Pro = full export; Free = live watermarked preview + Unlock CTA). */
 function renderHisaabSheet(col, lang) {
   const hs = appContext.hisaabSheet;
   if (!hs || hs.collectionId !== col.id) return '';
+  const isPro = Boolean(appContext.state.settings.isPro);
   return `
     <div class="scrim" data-action="close-hisaab-sheet">
       <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:92dvh; overflow-y:auto;">
         <div class="sheet-handle"></div>
         <div style="font-size:20px; font-weight:800; margin-bottom:10px;">📊 ${t(lang, 'hisaabSheetTitle')}</div>
-        <canvas id="hisaab-canvas" width="1080" height="1520" style="width:100%; max-width:340px; aspect-ratio:1080/1520; display:block; margin:0 auto 12px; border-radius:16px; border:1px solid var(--card-border);" aria-label="${t(lang, 'hisaabSheetTitle')}"></canvas>
+        <canvas id="hisaab-canvas" width="1080" height="1520" style="width:100%; max-width:340px; height:auto; display:block; margin:0 auto 12px; border-radius:16px; border:1px solid var(--card-border);" aria-label="${t(lang, 'hisaabSheetTitle')}"></canvas>
         ${hs.notice ? `<div style="font-size:14px; color:var(--green-deep); font-weight:700; margin:6px 0;">${escapeHtml(hs.notice)}</div>` : ''}
-        <button type="button" class="btn-wa" data-action="hisaab-share-png" data-id="${escapeHtml(col.id)}" style="margin-top:8px;">
-          ${WHATSAPP_SVG}<span>${t(lang, 'hisaabSharePng')}</span>
-        </button>
-        <button type="button" class="btn-secondary" data-action="hisaab-print-pdf" data-id="${escapeHtml(col.id)}" style="margin-top:10px;">
-          <span>🖨️</span><span>${t(lang, 'hisaabPrintPdf')}</span>
-        </button>
+        ${
+          isPro
+            ? `
+          <button type="button" class="btn-wa" data-action="hisaab-share-png" data-id="${escapeHtml(col.id)}" style="margin-top:8px;">
+            ${WHATSAPP_SVG}<span>${t(lang, 'hisaabSharePng')}</span>
+          </button>
+          ${
+            typeof window !== 'undefined' && typeof window.print === 'function'
+              ? `<button type="button" class="btn-secondary" data-action="hisaab-print-pdf" data-id="${escapeHtml(col.id)}" style="margin-top:10px;">
+            <span>🖨️</span><span>${t(lang, 'hisaabPrintPdf')}</span>
+          </button>`
+              : ''
+          }`
+            : renderBillingActionBlock(lang, { ctaKey: 'unlockCta', ctaPlainKey: 'unlockCtaPlain', showOneTimeLine: true })
+        }
         <button type="button" class="btn-secondary" data-action="close-hisaab-sheet" style="margin-top:10px;">${t(lang, 'closeSheet')}</button>
       </div>
     </div>`;
@@ -246,13 +354,14 @@ function paintHisaabPreview() {
   if (!hs || !canvas) return;
   const col = (appContext.state.collections || []).find((c) => c.id === hs.collectionId);
   if (!col) return;
-  drawHisaabPngToCanvas(canvas, hisaabModelFor(col));
+  drawHisaabPngToCanvas(canvas, hisaabModelFor(col), { preview: !appContext.state.settings.isPro });
 }
 
-/** 1-Tap WhatsApp Payment Receipt Card modal (Pro). */
+/** 1-Tap WhatsApp Payment Receipt Card modal (Pro = shareable; Free = live watermarked preview + Unlock CTA). */
 function renderReceiptSheet(col, lang) {
   const rs = appContext.receiptSheet;
   if (!rs || rs.collectionId !== col.id) return '';
+  const isPro = Boolean(appContext.state.settings.isPro);
   return `
     <div class="scrim" data-action="close-receipt-sheet">
       <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:92dvh; overflow-y:auto;">
@@ -260,9 +369,14 @@ function renderReceiptSheet(col, lang) {
         <div style="font-size:20px; font-weight:800; margin-bottom:10px;">🧾 ${t(lang, 'receiptSheetTitle')}</div>
         <canvas id="receipt-canvas" width="1080" height="1080" style="width:100%; max-width:340px; aspect-ratio:1/1; display:block; margin:0 auto 12px; border-radius:16px; border:1px solid var(--card-border);" aria-label="${t(lang, 'receiptSheetTitle')}"></canvas>
         ${rs.notice ? `<div style="font-size:14px; color:var(--green-deep); font-weight:700; margin:6px 0;">${escapeHtml(rs.notice)}</div>` : ''}
-        <button type="button" class="btn-wa" data-action="receipt-share-wa" data-id="${escapeHtml(col.id)}" data-person-id="${escapeHtml(rs.personId)}" style="margin-top:8px;">
-          ${WHATSAPP_SVG}<span>${t(lang, 'receiptShareWa')}</span>
-        </button>
+        ${
+          isPro
+            ? `
+          <button type="button" class="btn-wa" data-action="receipt-share-wa" data-id="${escapeHtml(col.id)}" data-person-id="${escapeHtml(rs.personId)}" style="margin-top:8px;">
+            ${WHATSAPP_SVG}<span>${t(lang, 'receiptShareWa')}</span>
+          </button>`
+            : renderBillingActionBlock(lang, { ctaKey: 'unlockCta', ctaPlainKey: 'unlockCtaPlain', showOneTimeLine: true })
+        }
         <button type="button" class="btn-secondary" data-action="close-receipt-sheet" style="margin-top:10px;">${t(lang, 'closeSheet')}</button>
       </div>
     </div>`;
@@ -285,7 +399,7 @@ function paintReceiptPreview() {
   const col = (appContext.state.collections || []).find((c) => c.id === rs.collectionId);
   if (!col) return;
   const model = receiptModelFor(col, rs.personId);
-  if (model) drawReceiptCardToCanvas(canvas, model);
+  if (model) drawReceiptCardToCanvas(canvas, model, { preview: !appContext.state.settings.isPro });
 }
 
 /** Progress-picture sheet: preview + "Include names" (off by default) + Share. See lib/share-card.js. */
@@ -431,10 +545,27 @@ export function applyTheme() {
 function renderConfirmSheet(lang) {
   const c = appContext.confirm;
   if (!c) return '';
-  const title = c.kind === 'wipe' ? t(lang, 'wipeConfirmTitle') : t(lang, 'deleteConfirmTitle');
-  const msg = c.kind === 'wipe'
-    ? t(lang, 'wipeConfirmMsg')
-    : t(lang, 'deleteConfirmMsg', { title: escapeHtml(c.title || ''), count: c.count || 0 });
+  let title = t(lang, 'deleteConfirmTitle');
+  let msg = t(lang, 'deleteConfirmMsg', { title: escapeHtml(c.title || ''), count: c.count || 0 });
+  let okLabel = t(lang, 'delete');
+  let okClass = 'btn-danger';
+
+  if (c.kind === 'wipe') {
+    title = t(lang, 'wipeConfirmTitle');
+    msg = t(lang, 'wipeConfirmMsg');
+  } else if (c.kind === 'remove-person') {
+    title = t(lang, 'removePersonTitle', { name: escapeHtml(c.name || '') });
+    msg = t(lang, 'removePersonMsg', { name: escapeHtml(c.name || '') });
+  } else if (c.kind === 'remove-person-step1') {
+    title = t(lang, 'removePersonTitle', { name: escapeHtml(c.name || '') });
+    msg = t(lang, 'removeConfirmStep1', { name: escapeHtml(c.name || ''), amount: escapeHtml(c.amountStr || '') });
+    okLabel = t(lang, 'continueBtn');
+    okClass = 'btn-primary';
+  } else if (c.kind === 'remove-person-paid-final') {
+    title = t(lang, 'removePaidConfirmTitle');
+    msg = t(lang, 'removePaidConfirmMsg', { name: escapeHtml(c.name || ''), amount: escapeHtml(c.amountStr || '') });
+  }
+
   return `
     <div class="scrim" data-action="confirm-cancel">
       <div class="bottom-sheet" onclick="event.stopPropagation()">
@@ -444,11 +575,93 @@ function renderConfirmSheet(lang) {
           <div style="font-size:21px; font-weight:800;">${title}</div>
         </div>
         <p style="font-size:16px; color:var(--ink-soft); margin:0 0 18px; line-height:1.45;">${msg}</p>
-        <button type="button" class="btn-danger" data-action="confirm-ok">${t(lang, 'delete')}</button>
+        <button type="button" class="${okClass}" data-action="confirm-ok">${okLabel}</button>
         <button type="button" class="btn-secondary" data-action="confirm-cancel" style="margin-top:10px;">${t(lang, 'cancel')}</button>
       </div>
     </div>
   `;
+}
+
+function renderEditPersonSheet(col, lang) {
+  const ep = appContext.editPersonSheet;
+  if (!ep || ep.collectionId !== col.id) return '';
+  return `
+    <div class="scrim" data-action="close-edit-person">
+      <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:90dvh; overflow-y:auto;">
+        <div class="sheet-handle"></div>
+        <div style="font-size:20px; font-weight:800; margin-bottom:12px;">✏️ ${t(lang, 'editPersonBtn')}</div>
+        <form id="edit-person-form" style="display:flex; flex-direction:column; gap:10px;">
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:700; color:var(--ink-soft);">
+            <span>${t(lang, 'personNamePlaceholder')}</span>
+            <input id="edit-person-name" type="text" class="text-input" style="min-height:48px;" value="${escapeHtml(ep.name)}" required />
+          </label>
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:700; color:var(--ink-soft);">
+            <span>${t(lang, 'personPhonePlaceholder')}</span>
+            <input id="edit-person-phone" type="tel" class="text-input" style="min-height:48px;" value="${escapeHtml(ep.phone)}" />
+          </label>
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:700; color:var(--ink-soft);">
+            <span>${t(lang, 'personDueLabel')}</span>
+            <input id="edit-person-amount" type="number" inputmode="decimal" min="0" class="text-input" style="min-height:48px;" value="${escapeHtml(ep.amountStr)}" />
+          </label>
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:700; color:var(--ink-soft);">
+            <span>${t(lang, 'noteLabel')}</span>
+            <input id="edit-person-note" type="text" maxlength="${MAX_NOTE_LENGTH}" class="text-input" style="min-height:48px;" placeholder="${escapeHtml(t(lang, 'notePlaceholder'))}" value="${escapeHtml(ep.note)}" />
+          </label>
+          <button type="submit" class="btn-primary" style="min-height:54px; margin-top:4px;">✓ ${t(lang, 'save')}</button>
+          <button type="button" class="btn-secondary" data-action="close-edit-person">${t(lang, 'cancel')}</button>
+        </form>
+      </div>
+    </div>`;
+}
+
+function renderEditCollectionSheet(col, lang) {
+  const ec = appContext.editCollectionSheet;
+  if (!ec || ec.collectionId !== col.id) return '';
+  const locked = collectionHasPayments(col);
+  const types = ['gift', 'festival', 'trip', 'condolence', 'party', 'other'];
+  return `
+    <div class="scrim" data-action="close-edit-collection">
+      <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:92dvh; overflow-y:auto;">
+        <div class="sheet-handle"></div>
+        <div style="font-size:20px; font-weight:800; margin-bottom:12px;">✏️ ${t(lang, 'editCollectionTitle')}</div>
+        <form id="edit-collection-form" style="display:flex; flex-direction:column; gap:10px;">
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:700; color:var(--ink-soft);">
+            <span>${t(lang, 'collectionTitleLabel')}</span>
+            <input id="edit-col-title" type="text" class="text-input" style="min-height:48px;" value="${escapeHtml(ec.title)}" required />
+          </label>
+          <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:6px;">
+            ${types
+              .map(
+                (tp) => `
+              <button type="button" class="type-tile ${ec.type === tp ? 'selected' : ''}" style="min-height:66px; padding:8px 4px; border-radius:14px;" data-action="edit-col-type" data-type="${tp}">
+                <span style="font-size:22px;">${typeEmoji(tp)}</span>
+                <span style="font-size:12px; font-weight:800;">${t(lang, `type_${tp}`)}</span>
+              </button>`
+              )
+              .join('')}
+          </div>
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:700; color:var(--ink-soft);">
+            <span>${t(lang, 'deadlineOptional')}</span>
+            <input id="edit-col-deadline" type="text" class="text-input" style="min-height:48px;" placeholder="e.g. 25 October" value="${escapeHtml(ec.deadline)}" />
+          </label>
+          ${
+            locked
+              ? `<div style="font-size:13px; color:var(--pending-text); background:var(--saffron-tint); padding:10px 12px; border-radius:12px; font-weight:700; line-height:1.4;">${t(lang, 'amountLockedReason')}</div>`
+              : `
+            <div class="mode-pill-group" role="group" aria-label="Amount mode" style="align-self:flex-start;">
+              <button type="button" class="mode-pill ${ec.amountMode === 'perPerson' ? 'active' : ''}" data-action="edit-col-mode" data-mode="perPerson">${t(lang, 'perPerson')}</button>
+              <button type="button" class="mode-pill ${ec.amountMode === 'total' ? 'active' : ''}" data-action="edit-col-mode" data-mode="total">${t(lang, 'totalAmount')}</button>
+            </div>
+            <label style="display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:700; color:var(--ink-soft);">
+              <span>${ec.amountMode === 'total' ? t(lang, 'totalAmount') : t(lang, 'perPerson')} (₹)</span>
+              <input id="edit-col-amount" type="number" inputmode="decimal" min="1" class="text-input" style="min-height:48px;" value="${escapeHtml(ec.amountStr)}" />
+            </label>`
+          }
+          <button type="submit" class="btn-primary" style="min-height:54px; margin-top:4px;">✓ ${t(lang, 'save')}</button>
+          <button type="button" class="btn-secondary" data-action="close-edit-collection">${t(lang, 'cancel')}</button>
+        </form>
+      </div>
+    </div>`;
 }
 
 function renderAddPeopleSheet(col, lang) {
@@ -459,9 +672,14 @@ function renderAddPeopleSheet(col, lang) {
       <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:88dvh; overflow-y:auto;">
         <div class="sheet-handle"></div>
         <div style="font-size:21px; font-weight:800; margin-bottom:10px;">➕ ${t(lang, 'addPeople')}</div>
-        <button type="button" class="btn-secondary" data-action="add-people-contacts" style="margin-bottom:10px;">
-          <span>📇</span><span>${t(lang, 'fromContacts')}</span>
-        </button>
+        <div style="display:flex; gap:8px; margin-bottom:10px;">
+          <button type="button" class="btn-secondary" data-action="add-people-contacts" style="flex:1; min-height:50px; font-size:15px;">
+            <span>📇</span><span>${t(lang, 'fromContacts')}</span>
+          </button>
+          <button type="button" class="btn-secondary" data-action="open-paste-list" data-target="add" style="flex:1; min-height:50px; font-size:15px;">
+            <span>📋</span><span>${t(lang, 'pasteListBtn')}</span>
+          </button>
+        </div>
         ${d.message ? `<div style="font-size:13px; color:var(--pending-text); background:var(--saffron-tint); padding:8px 12px; border-radius:12px; font-weight:600; margin-bottom:8px;">${escapeHtml(d.message)}</div>` : ''}
         <form id="add-people-form" style="display:flex; flex-direction:column; gap:8px;">
           <input id="add-name-input" type="text" class="text-input" style="min-height:48px;" placeholder="${escapeHtml(t(lang, 'personNamePlaceholder'))}" value="${escapeHtml(d.name)}" />
@@ -469,6 +687,7 @@ function renderAddPeopleSheet(col, lang) {
             <input id="add-phone-input" type="tel" class="text-input" style="min-height:48px; flex:1;" placeholder="${escapeHtml(t(lang, 'personPhonePlaceholder'))}" value="${escapeHtml(d.phone)}" />
             <input id="add-amount-input" type="number" inputmode="decimal" min="0" class="text-input" style="min-height:48px; width:112px; flex-shrink:0;" placeholder="${escapeHtml(t(lang, 'customAmountPlaceholder'))}" value="${escapeHtml(d.amount || '')}" />
           </div>
+          <input id="add-note-input" type="text" maxlength="${MAX_NOTE_LENGTH}" class="text-input" style="min-height:46px; font-size:15px;" placeholder="${escapeHtml(t(lang, 'notePlaceholder'))}" value="${escapeHtml(d.note || '')}" />
           <button type="submit" class="btn-primary" style="min-height:48px; font-size:17px;">${t(lang, 'addPersonBtn')}</button>
         </form>
         ${d.people.length ? `
@@ -479,7 +698,7 @@ function renderAddPeopleSheet(col, lang) {
               <div style="flex:1; min-width:0;">
                 <div style="font-size:17px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(p.name)}</div>
                 <div style="font-size:13px; color:var(--ink-muted);">
-                  ${[escapeHtml(p.rawPhone), typeof p.amountPaise === 'number' ? inr(p.amountPaise) : ''].filter(Boolean).join(' · ')}
+                  ${[escapeHtml(p.rawPhone), typeof p.amountPaise === 'number' ? inr(p.amountPaise) : '', escapeHtml(p.note || '')].filter(Boolean).join(' · ')}
                 </div>
               </div>
               <button type="button" class="remove-circle-btn" data-action="remove-add-person" data-index="${idx}" aria-label="Remove ${escapeHtml(p.name)}">✕</button>
@@ -768,39 +987,7 @@ function renderProModal(lang) {
             ? `<p data-pro-limit-note style="font-size:15px; color:var(--ink); margin:0 0 12px; line-height:1.45; font-weight:700;">${t(lang, 'proLimitNote', { limit: FREE_COLLECTION_LIMIT })}</p>`
             : ''
         }
-        ${
-          appContext.billingNotice
-            ? `<div style="font-size:15px; font-weight:700; color:var(--pending-text); margin:0 0 12px;">${escapeHtml(appContext.billingNotice)}</div>`
-            : ''
-        }
-        ${
-          appContext.billingReason
-            ? `<div style="font-size:12px; font-weight:600; color:var(--ink-muted); margin:-8px 0 12px;">${escapeHtml(appContext.billingReason)}</div>`
-            : ''
-        }
-        ${
-          appContext.state.settings.isPro
-            ? `<div style="font-size:17px; font-weight:800; color:var(--green-deep); margin:0 0 12px;">${t(lang, 'proActive')}</div>`
-            : appContext.billingAvailable
-              ? `
-          <button type="button" class="btn-primary" data-action="buy-pro" ${appContext.billingBusy ? 'disabled' : ''}>
-            ⭐ ${appContext.proPrice ? t(lang, 'buyPro', { price: escapeHtml(appContext.proPrice) }) : t(lang, 'buyProPlain')}
-          </button>
-          <button type="button" class="btn-secondary" data-action="restore-pro" style="margin-top:10px;" ${appContext.billingBusy ? 'disabled' : ''}>
-            ${t(lang, 'restorePro')}
-          </button>`
-              : appContext.inPlayApp
-                ? `
-          <p style="font-size:14px; color:var(--ink-muted); margin:0 0 12px; font-weight:600;">${t(lang, 'playNoAnswer')}</p>
-          <button type="button" class="btn-primary" data-action="retry-billing" ${appContext.billingBusy ? 'disabled' : ''}>
-            ${t(lang, 'tryAgain')}
-          </button>`
-                : `
-          <p style="font-size:14px; color:var(--ink-muted); margin:0 0 12px; font-weight:600;">${t(lang, 'proWebNote')}</p>
-          <a class="btn-primary" data-action="open-play-listing" href="${PLAY_LISTING_URL}" target="_blank" rel="noopener" style="text-decoration:none;">
-            ${t(lang, 'openInPlay')}
-          </a>`
-        }
+        ${renderBillingActionBlock(lang, { ctaKey: 'buyPro', ctaPlainKey: 'buyProPlain', showOneTimeLine: true })}
         <button type="button" class="btn-secondary" data-action="close-pro-sheet" style="margin-top:10px;">
           ${t(lang, 'closeSheet')}
         </button>
@@ -897,6 +1084,55 @@ function renderWizardDots(step) {
       <div class="wizard-dot ${step === 2 ? 'active' : ''}"></div>
     </div>
   `;
+}
+
+function renderPasteListSheet(lang) {
+  const ps = appContext.pasteSheet;
+  if (!ps) return '';
+  const rows = Array.isArray(ps.rows) ? ps.rows : null;
+  const selectedCount = rows ? ps.checked.filter(Boolean).length : 0;
+  return `
+    <div class="scrim" data-action="close-paste-list">
+      <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:92dvh; overflow-y:auto;">
+        <div class="sheet-handle"></div>
+        <div style="font-size:20px; font-weight:800; margin-bottom:6px;">📋 ${t(lang, 'pasteListBtn')}</div>
+        <p style="margin:0 0 10px; font-size:13px; color:var(--ink-soft); font-weight:600; line-height:1.4;">${t(lang, 'pasteListHint')}</p>
+        <textarea id="paste-list-textarea" rows="5" class="text-input" style="min-height:112px; font-size:14px; font-weight:600; resize:vertical;" placeholder="${escapeHtml(t(lang, 'pasteListPlaceholder'))}">${escapeHtml(ps.text)}</textarea>
+        <button type="button" class="btn-secondary" data-action="preview-paste-list" style="margin-top:8px; min-height:48px; font-size:16px;">
+          ${t(lang, 'previewListBtn')}
+        </button>
+        ${ps.notice ? `<div style="font-size:13px; color:var(--pending-text); background:var(--saffron-tint); padding:8px 12px; border-radius:12px; font-weight:700; margin-top:8px;">${escapeHtml(ps.notice)}</div>` : ''}
+        ${
+          rows && rows.length > 0
+            ? `
+          <div style="font-size:14px; font-weight:800; color:var(--green-deep); margin:12px 0 6px;">${t(lang, 'previewCountLine', { count: rows.length })}</div>
+          <div style="display:flex; flex-direction:column; gap:6px; max-height:220px; overflow-y:auto;">
+            ${rows
+              .map(
+                (r, idx) => `
+              <label class="draft-person-row" style="cursor:pointer;">
+                <input type="checkbox" data-action="toggle-paste-row" data-index="${idx}" ${ps.checked[idx] ? 'checked' : ''} style="width:22px; height:22px; flex-shrink:0;" />
+                <div style="flex:1; min-width:0;">
+                  <div style="display:flex; align-items:center; gap:6px;">
+                    <span style="font-size:15px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(r.name)}</span>
+                    ${r.duplicate ? `<span style="font-size:11px; font-weight:800; color:var(--pending-text); background:var(--saffron-tint); padding:2px 7px; border-radius:999px; flex-shrink:0;">${t(lang, 'duplicateTag')}</span>` : ''}
+                  </div>
+                  <div style="font-size:12px; color:var(--ink-muted);">
+                    ${[escapeHtml(r.rawPhone), typeof r.amountPaise === 'number' ? inr(r.amountPaise) : ''].filter(Boolean).join(' · ')}
+                  </div>
+                </div>
+              </label>`
+              )
+              .join('')}
+          </div>
+          <button type="button" class="btn-primary" data-action="confirm-paste-list" style="margin-top:12px; min-height:52px;" ${selectedCount === 0 ? 'disabled' : ''}>
+            ✓ ${t(lang, 'addSelectedBtn', { count: selectedCount })}
+          </button>`
+            : ''
+        }
+        <button type="button" class="btn-secondary" data-action="close-paste-list" style="margin-top:10px;">${t(lang, 'cancel')}</button>
+      </div>
+    </div>`;
 }
 
 function renderCreateScreen() {
@@ -1019,12 +1255,16 @@ function renderCreateScreen() {
     bodyHtml = `
       <div class="people-source-row">
         <button type="button" class="source-btn active" data-action="pick-contacts">
-          <div style="font-size:30px; line-height:1;">📇</div>
-          <div style="font-size:15px; font-weight:800;">${t(lang, 'fromContacts')}</div>
+          <div style="font-size:28px; line-height:1;">📇</div>
+          <div style="font-size:14px; font-weight:800;">${t(lang, 'fromContacts')}</div>
+        </button>
+        <button type="button" class="source-btn" data-action="open-paste-list" data-target="wizard">
+          <div style="font-size:28px; line-height:1;">📋</div>
+          <div style="font-size:14px; font-weight:800;">${t(lang, 'pasteListBtn')}</div>
         </button>
         <button type="button" class="source-btn" data-action="focus-manual-person">
-          <div style="font-size:30px; line-height:1;">⌨️</div>
-          <div style="font-size:15px; font-weight:800;">${t(lang, 'typeName')}</div>
+          <div style="font-size:28px; line-height:1;">⌨️</div>
+          <div style="font-size:14px; font-weight:800;">${t(lang, 'typeName')}</div>
         </button>
       </div>
 
@@ -1065,6 +1305,15 @@ function renderCreateScreen() {
             value="${escapeHtml(w.draftAmount || '')}"
           />
         </div>
+        <input
+          id="person-note-input"
+          type="text"
+          maxlength="${MAX_NOTE_LENGTH}"
+          class="text-input"
+          style="min-height:46px; font-size:15px;"
+          placeholder="${escapeHtml(t(lang, 'notePlaceholder'))}"
+          value="${escapeHtml(w.draftNote || '')}"
+        />
         <button
           type="submit"
           class="btn-primary"
@@ -1090,7 +1339,7 @@ function renderCreateScreen() {
             <div style="flex:1; min-width:0;">
               <div style="font-size:17px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(p.name)}</div>
               <div style="font-size:13px; color:var(--ink-muted);">
-                ${[escapeHtml(p.rawPhone), typeof p.amountPaise === 'number' ? inr(p.amountPaise) : ''].filter(Boolean).join(' · ')}
+                ${[escapeHtml(p.rawPhone), typeof p.amountPaise === 'number' ? inr(p.amountPaise) : '', escapeHtml(p.note || '')].filter(Boolean).join(' · ')}
               </div>
             </div>
             <button
@@ -1141,13 +1390,11 @@ function renderCreateScreen() {
           <button type="button" class="back-btn" data-action="wizard-back" aria-label="Back">←</button>
           <h1 class="screen-title">${stepTitle}</h1>
         </div>
-        <div class="header-right">
-          ${renderLanguageToggle()}
-        </div>
       </header>
 
       ${renderWizardDots(w.step)}
       ${bodyHtml}
+      ${renderPasteListSheet(lang)}
     </main>
   `;
 }
@@ -1158,8 +1405,16 @@ function renderMarkPaidSheet(col, lang) {
   if (idx === -1) return '';
   const person = col.people[idx];
   const sharePaise = getPersonSharePaise(col, person, idx);
+  const isPartial = person.status === 'partial';
+  const paidSoFarPaise = isPartial ? getPersonPaidPaise(col, person, idx) : 0;
+  const remainingPaise = getPersonRemainingPaise(col, person, idx);
+  const hasRecorded = person.status === 'paid' || isPartial;
   const amountStr = inr(sharePaise);
-  const defaultRupees = Number.isInteger(sharePaise / 100) ? String(sharePaise / 100) : (sharePaise / 100).toFixed(2);
+  const inputPaise = isPartial ? remainingPaise : sharePaise;
+  const defaultRupees = Number.isInteger(inputPaise / 100) ? String(inputPaise / 100) : (inputPaise / 100).toFixed(2);
+  const headerSub = isPartial
+    ? t(lang, 'partialProgress', { paid: inr(paidSoFarPaise), due: amountStr, left: inr(remainingPaise) })
+    : t(lang, 'paidQuestion', { amount: amountStr });
 
   return `
     <div class="scrim" data-action="close-mark-sheet">
@@ -1171,22 +1426,23 @@ function renderMarkPaidSheet(col, lang) {
           </div>
           <div style="flex:1; min-width:0;">
             <div style="font-size:20px; font-weight:800; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(person.name)}</div>
-            <div style="font-size:15px; color:var(--ink-muted); font-weight:600;">${t(lang, 'paidQuestion', { amount: amountStr })}</div>
+            <div style="font-size:15px; color:${isPartial ? 'var(--pending-text)' : 'var(--ink-muted)'}; font-weight:600;">${escapeHtml(headerSub)}</div>
           </div>
         </div>
 
         <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">
-          <label for="mark-paid-amount-input" style="font-size:14px; font-weight:800; color:var(--ink-soft); white-space:nowrap;">${t(lang, 'amountPaidLabel')}</label>
+          <label for="mark-paid-amount-input" style="font-size:14px; font-weight:800; color:var(--ink-soft); white-space:nowrap;">${t(lang, isPartial ? 'addPaymentLabel' : 'amountPaidLabel')}</label>
           <input
             id="mark-paid-amount-input"
             type="number"
             inputmode="decimal"
-            min="0"
+            min="1"
             class="text-input"
             style="min-height:46px; font-size:18px; font-weight:800;"
-            value="${escapeHtml(appContext.markPaidAmountStr || defaultRupees)}"
+            value="${escapeHtml(appContext.markPaidAmountStr !== null ? appContext.markPaidAmountStr : defaultRupees)}"
           />
         </div>
+        ${appContext.markPaidError ? `<div data-testid="mark-paid-error" style="font-size:13px; color:var(--danger); font-weight:700; margin:-8px 0 12px;">${escapeHtml(appContext.markPaidError)}</div>` : ''}
 
         <div class="method-choice-row">
           <button
@@ -1212,7 +1468,7 @@ function renderMarkPaidSheet(col, lang) {
         </div>
 
         ${
-          person.status === 'paid'
+          hasRecorded
             ? `
           <button
             type="button"
@@ -1238,6 +1494,14 @@ function renderMarkPaidSheet(col, lang) {
         `
             : ''
         }
+        <div style="display:flex; gap:10px; margin-top:12px;">
+          <button type="button" class="btn-secondary" data-action="open-edit-person" data-id="${escapeHtml(col.id)}" data-person-id="${escapeHtml(person.id)}" style="flex:1; min-height:48px; font-size:15px;">
+            <span>✏️</span><span>${t(lang, 'editPersonBtn')}</span>
+          </button>
+          <button type="button" class="btn-secondary" data-action="ask-remove-person" data-id="${escapeHtml(col.id)}" data-person-id="${escapeHtml(person.id)}" style="flex:1; min-height:48px; font-size:15px; color:var(--danger);">
+            <span>🗑️</span><span>${t(lang, 'removePersonBtn')}</span>
+          </button>
+        </div>
       </div>
     </div>
   `;
@@ -1245,20 +1509,23 @@ function renderMarkPaidSheet(col, lang) {
 
 function renderUndoToast(lang) {
   if (!appContext.undoToast) return '';
-  const { personName, status, collectionId, personId } = appContext.undoToast;
+  const { personName, status, collectionId, personId, paidPaise, duePaise } = appContext.undoToast;
   const shortName = String(personName || '').split(' ')[0] || personName;
   const label =
     status === 'paid'
       ? t(lang, 'undoPaidToast', { name: shortName })
-      : t(lang, 'undoUnpaidToast', { name: shortName });
+      : status === 'partial'
+        ? t(lang, 'undoPartialToast', { name: shortName, paid: inr(paidPaise || 0), due: inr(duePaise || 0) })
+        : t(lang, 'undoUnpaidToast', { name: shortName });
+  const showReceipt = (status === 'paid' || status === 'partial') && collectionId && personId;
 
   return `
-    <div class="undo-toast" role="status" aria-live="polite">
-      <span style="font-size:16px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(label)}</span>
-      <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+    <div class="undo-toast${showReceipt ? ' undo-toast-stacked' : ''}" role="status" aria-live="polite">
+      <span class="undo-toast-msg">${escapeHtml(label)}</span>
+      <div class="undo-toast-actions">
         ${
-          status === 'paid' && collectionId && personId
-            ? `<button type="button" class="undo-btn" data-action="open-receipt-sheet" data-id="${escapeHtml(collectionId)}" data-person-id="${escapeHtml(personId)}" style="color:#FFFFFF; border-color:rgba(255,255,255,0.35);">🧾 ${t(lang, 'sendReceiptBtn')}</button>`
+          showReceipt
+            ? `<button type="button" class="undo-btn" data-action="open-receipt-sheet" data-id="${escapeHtml(collectionId)}" data-person-id="${escapeHtml(personId)}" style="color:#FFFFFF; border-color:rgba(255,255,255,0.35);">🧾 ${t(lang, 'receiptShortBtn')}</button>`
             : ''
         }
         <button type="button" class="undo-btn" data-action="undo-last-payment">
@@ -1267,6 +1534,150 @@ function renderUndoToast(lang) {
       </div>
     </div>
   `;
+}
+
+function getDetailTab(col) {
+  const saved = appContext.detailTabByCol && appContext.detailTabByCol[col.id];
+  if (saved === 'pending' || saved === 'paid' || saved === 'all') return saved;
+  return defaultPeopleTab(col.people);
+}
+
+function renderDetailPersonListHtml(col, lang, activeTab, query) {
+  const vpa = appContext.state.settings.vpa || '';
+  const customTemplate = appContext.state.settings.isPro
+    ? appContext.state.settings.customNudgeTemplate
+    : '';
+  const visible = filterAndSortPeople(col.people, { tab: activeTab, query });
+
+  if (visible.length === 0) {
+    const emptyMsg = String(query || '').trim()
+      ? t(lang, 'noMatchingPeople')
+      : activeTab === 'pending'
+        ? t(lang, 'allPaidFilterEmpty')
+        : activeTab === 'paid'
+          ? t(lang, 'noPaidYet')
+          : t(lang, 'emptyTitle');
+    return `<div style="background:var(--card-white); border:1px dashed var(--btn-border); border-radius:var(--radius-row); padding:22px 16px; text-align:center; font-size:15px; font-weight:700; color:var(--ink-muted);">${escapeHtml(emptyMsg)}</div>`;
+  }
+
+  return visible
+    .map(({ person: p, index: idx }) => {
+      const isPaid = p.status === 'paid';
+      const isPartial = p.status === 'partial';
+      const isJustPaid = (isPaid || isPartial) && appContext.justPaidPersonId === p.id;
+      const sharePaise = getPersonSharePaise(col, p, idx);
+      const paidPaise = (isPaid || isPartial) ? getPersonPaidPaise(col, p, idx) : 0;
+      const remainingPaise = getPersonRemainingPaise(col, p, idx);
+      const paidDiffers = isPaid && paidPaise !== sharePaise;
+      const showCustomAmount = p.customAmount || paidDiffers || (typeof p.amountPaise === 'number' && p.amountPaise !== col.amountPerPersonPaise);
+      const methodLabel =
+        p.method === 'online' ? t(lang, 'online') : t(lang, 'cash');
+      const statusPart = isPaid
+        ? isJustPaid
+          ? `${methodLabel} · ${t(lang, 'justNow')}`
+          : methodLabel
+        : isPartial
+          ? t(lang, 'partialProgress', { paid: inr(paidPaise), due: inr(sharePaise), left: inr(remainingPaise) })
+          : t(lang, 'pending');
+      const amountPart = paidDiffers ? `${inr(paidPaise)} / ${inr(sharePaise)}` : inr(sharePaise);
+      const subText = !isPartial && showCustomAmount ? `${amountPart} · ${statusPart}` : statusPart;
+
+      const nudgeMsg = buildNudgeMessage({
+        collection: col,
+        person: p,
+        personIndex: idx,
+        lang,
+        vpa,
+        customTemplate
+      });
+      const personWaHref = waLink(p.phone || '', nudgeMsg);
+
+      return `
+        <div class="person-row ${isPaid ? (isJustPaid ? 'just-paid' : '') : 'pending'}">
+          <button
+            type="button"
+            class="person-row-main"
+            data-action="open-mark-sheet"
+            data-person-id="${escapeHtml(p.id)}"
+          >
+            <div class="avatar-circle" style="background:${p.avatarColor};">
+              ${escapeHtml(avatarInitial(p.name))}
+            </div>
+            <div style="flex:1; min-width:0;">
+              <div style="font-size:17px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(p.name)}</div>
+              <div style="font-size:13px; color:${
+                isPaid
+                  ? isJustPaid
+                    ? 'var(--green-deep)'
+                    : 'var(--ink-muted)'
+                  : 'var(--pending-text)'
+              }; font-weight:${isPaid ? (isJustPaid ? '700' : '500') : '600'};">
+                ${escapeHtml(subText)}
+              </div>
+              ${p.note ? `<div style="font-size:12px; color:var(--ink-muted); font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:1px;">${escapeHtml(p.note)}</div>` : ''}
+            </div>
+            ${
+              isPaid
+                ? `<div class="status-paid ${isJustPaid ? 'pop' : ''}" aria-label="${t(lang, 'paid')}">✓</div>`
+                : isPartial
+                  ? `<div class="status-partial ${isJustPaid ? 'pop' : ''}" aria-label="${t(lang, 'pending')}"></div>`
+                  : `<div class="status-pending" aria-label="${t(lang, 'pending')}"></div>`
+            }
+          </button>
+
+          ${
+            !isPaid
+              ? `
+            <a
+              href="${escapeHtml(personWaHref)}"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="wa-circle"
+              title="${t(lang, 'remindOnWhatsApp')}"
+              aria-label="${t(lang, 'remindOnWhatsApp')} ${escapeHtml(p.name)}"
+            >${WHATSAPP_SVG}</a>
+          `
+              : ''
+          }
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function renderMoreSheet(col, lang) {
+  if (!appContext.moreSheetOpen) return '';
+  return `
+    <div class="scrim" data-action="close-more-sheet">
+      <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:90dvh; overflow-y:auto;">
+        <div class="sheet-handle"></div>
+        <div style="font-size:20px; font-weight:800; margin-bottom:12px;">${t(lang, 'moreActions')}</div>
+        <div class="more-menu-list">
+          <button type="button" class="more-menu-item" data-action="more-qr-poster" data-id="${escapeHtml(col.id)}">
+            <span>📲</span><span>${t(lang, 'qrPosterTitle')}</span>
+          </button>
+          <button type="button" class="more-menu-item" data-action="open-share-card" data-id="${escapeHtml(col.id)}">
+            <span>🖼️</span><span>${t(lang, 'shareCardBtn')}</span>
+          </button>
+          <button type="button" class="more-menu-item" data-action="reuse-group" data-id="${escapeHtml(col.id)}">
+            <span>🔁</span><span>${t(lang, 'reuseGroupBtn')} ⭐</span>
+          </button>
+          <button type="button" class="more-menu-item" data-action="export-collection-csv" data-id="${escapeHtml(col.id)}">
+            <span>📥</span><span>${t(lang, 'exportCollectionCsv')} ⭐</span>
+          </button>
+          <button type="button" class="more-menu-item" data-action="open-edit-collection" data-id="${escapeHtml(col.id)}">
+            <span>✏️</span><span>${t(lang, 'editCollectionBtn')}</span>
+          </button>
+          <button type="button" class="more-menu-item" data-action="toggle-archive-collection" data-id="${escapeHtml(col.id)}">
+            <span>${col.status === 'archived' ? '📤' : '📦'}</span><span>${t(lang, col.status === 'archived' ? 'unarchiveCollection' : 'archiveCollection')}</span>
+          </button>
+          <button type="button" class="more-menu-item danger" data-action="ask-delete-collection" data-id="${escapeHtml(col.id)}">
+            <span>🗑️</span><span>${t(lang, 'deleteCollection')}</span>
+          </button>
+        </div>
+        <button type="button" class="btn-secondary" data-action="close-more-sheet" style="margin-top:12px;">${t(lang, 'closeSheet')}</button>
+      </div>
+    </div>`;
 }
 
 function renderDetailScreen(collectionId) {
@@ -1280,10 +1691,10 @@ function renderDetailScreen(collectionId) {
   const emoji = typeEmoji(col.type);
   const collectedStr = inr(tally.collectedPaise);
   const totalStr = inr(tally.totalPaise);
-  const vpa = appContext.state.settings.vpa || '';
-  const customTemplate = appContext.state.settings.isPro
-    ? appContext.state.settings.customNudgeTemplate
-    : '';
+  const activeTab = getDetailTab(col);
+  const tabCounts = countPeopleTabs(col.people);
+  const showSearch = shouldShowSearch(col.people);
+  const query = appContext.detailSearch || '';
 
   return `
     <main class="screen" data-screen="detail" data-collection-id="${escapeHtml(col.id)}">
@@ -1293,7 +1704,7 @@ function renderDetailScreen(collectionId) {
           <h1 class="screen-title">${emoji} ${escapeHtml(col.title)}</h1>
         </div>
         <div class="header-right">
-          ${renderLanguageToggle()}
+          <button type="button" class="icon-btn" data-action="open-more-sheet" title="${t(lang, 'moreActions')}" aria-label="${t(lang, 'moreActions')}">⋯</button>
         </div>
       </header>
 
@@ -1316,150 +1727,49 @@ function renderDetailScreen(collectionId) {
         </div>
       </section>
 
-      <section class="person-list" aria-label="People">
-        ${col.people
-          .map((p, idx) => {
-            const isPaid = p.status === 'paid';
-            const isJustPaid = isPaid && appContext.justPaidPersonId === p.id;
-            const sharePaise = getPersonSharePaise(col, p, idx);
-            const paidPaise = isPaid ? getPersonPaidPaise(col, p, idx) : 0;
-            const paidDiffers = isPaid && paidPaise !== sharePaise;
-            const showCustomAmount = p.customAmount || paidDiffers || (typeof p.amountPaise === 'number' && p.amountPaise !== col.amountPerPersonPaise);
-            const methodLabel =
-              p.method === 'online' ? t(lang, 'online') : t(lang, 'cash');
-            const statusPart = isPaid
-              ? isJustPaid
-                ? `${methodLabel} · ${t(lang, 'justNow')}`
-                : methodLabel
-              : t(lang, 'pending');
-            const amountPart = paidDiffers ? `${inr(paidPaise)} / ${inr(sharePaise)}` : inr(sharePaise);
-            const subText = showCustomAmount ? `${amountPart} · ${statusPart}` : statusPart;
-
-            const nudgeMsg = buildNudgeMessage({
-              collection: col,
-              person: p,
-              personIndex: idx,
-              lang,
-              vpa,
-              customTemplate
-            });
-            const personWaHref = waLink(p.phone || '', nudgeMsg);
-
-            return `
-            <div class="person-row ${isPaid ? (isJustPaid ? 'just-paid' : '') : 'pending'}">
-              <button
-                type="button"
-                class="person-row-main"
-                data-action="open-mark-sheet"
-                data-person-id="${escapeHtml(p.id)}"
-              >
-                <div class="avatar-circle" style="background:${p.avatarColor};">
-                  ${escapeHtml(avatarInitial(p.name))}
-                </div>
-                <div style="flex:1; min-width:0;">
-                  <div style="font-size:17px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(p.name)}</div>
-                  <div style="font-size:13px; color:${
-                    isPaid
-                      ? isJustPaid
-                        ? 'var(--green-deep)'
-                        : 'var(--ink-muted)'
-                      : 'var(--pending-text)'
-                  }; font-weight:${isPaid ? (isJustPaid ? '700' : '500') : '600'};">
-                    ${escapeHtml(subText)}
-                  </div>
-                </div>
-                ${
-                  isPaid
-                    ? `<div class="status-paid ${isJustPaid ? 'pop' : ''}" aria-label="${t(lang, 'paid')}">✓</div>`
-                    : `<div class="status-pending" aria-label="${t(lang, 'pending')}"></div>`
-                }
-              </button>
-
-              ${
-                !isPaid
-                  ? `
-                <a
-                  href="${escapeHtml(personWaHref)}"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="wa-circle"
-                  title="${t(lang, 'remindOnWhatsApp')}"
-                  aria-label="${t(lang, 'remindOnWhatsApp')} ${escapeHtml(p.name)}"
-                >${WHATSAPP_SVG}</a>
-              `
-                  : ''
-              }
-            </div>
-          `;
-          })
-          .join('')}
-      </section>
-
-      <button type="button" class="btn-primary" data-action="open-hisaab-sheet" data-id="${escapeHtml(col.id)}" style="min-height:54px; font-size:17px;">
-        <span>📊</span><span>${t(lang, 'hisaabSheetBtn')}</span>
-      </button>
-
-      <div style="display:flex; gap:10px; margin-top:2px;">
-        <button type="button" class="btn-secondary" data-action="open-add-people" style="flex:1; min-height:52px;">
+      <div class="detail-actions-bar" role="group" aria-label="Actions">
+        <button type="button" class="detail-action-btn wa" data-action="open-share-screen" data-id="${escapeHtml(col.id)}">
+          <span>💬</span><span>${t(lang, 'remindTitle')}</span>
+        </button>
+        <button type="button" class="detail-action-btn" data-action="open-hisaab-sheet" data-id="${escapeHtml(col.id)}">
+          <span>📊</span><span>${t(lang, 'actionHisaab')}</span>
+        </button>
+        <button type="button" class="detail-action-btn" data-action="open-add-people">
           <span>➕</span><span>${t(lang, 'addPeople')}</span>
         </button>
-        <button type="button" class="btn-secondary" data-action="toggle-archive-collection" data-id="${escapeHtml(col.id)}" style="flex:1; min-height:52px;">
-          <span>${col.status === 'archived' ? '📤' : '📦'}</span><span>${t(lang, col.status === 'archived' ? 'unarchiveCollection' : 'archiveCollection')}</span>
-        </button>
       </div>
 
-      <button type="button" class="btn-secondary" data-action="reuse-group" data-id="${escapeHtml(col.id)}" style="min-height:52px; font-size:15px;">
-        <span>🔁</span><span>${t(lang, 'reuseGroupBtn')} ⭐</span>
-      </button>
-
-      <div style="display:flex; gap:10px;">
-        <button type="button" class="btn-secondary" data-action="open-share-card" data-id="${escapeHtml(col.id)}" style="flex:1; min-height:52px; font-size:15px;">
-          <span>🖼️</span><span>${t(lang, 'shareCardBtn')}</span>
-        </button>
-        <button type="button" class="btn-secondary" data-action="export-collection-csv" data-id="${escapeHtml(col.id)}" style="flex:1; min-height:52px; font-size:15px;">
-          <span>📥</span><span>${t(lang, 'exportCsv')} ⭐</span>
-        </button>
+      <div class="filter-tabs" role="tablist" aria-label="Filter people">
+        <button type="button" class="filter-tab ${activeTab === 'pending' ? 'active' : ''}" role="tab" aria-selected="${activeTab === 'pending' ? 'true' : 'false'}" data-action="set-detail-tab" data-id="${escapeHtml(col.id)}" data-tab="pending">${t(lang, 'tabPendingCount', { count: tabCounts.pending })}</button>
+        <button type="button" class="filter-tab ${activeTab === 'paid' ? 'active' : ''}" role="tab" aria-selected="${activeTab === 'paid' ? 'true' : 'false'}" data-action="set-detail-tab" data-id="${escapeHtml(col.id)}" data-tab="paid">${t(lang, 'tabPaidCount', { count: tabCounts.paid })}</button>
+        <button type="button" class="filter-tab ${activeTab === 'all' ? 'active' : ''}" role="tab" aria-selected="${activeTab === 'all' ? 'true' : 'false'}" data-action="set-detail-tab" data-id="${escapeHtml(col.id)}" data-tab="all">${t(lang, 'tabAllCount', { count: tabCounts.all })}</button>
       </div>
 
-      <button type="button" class="btn-secondary" data-action="ask-delete-collection" data-id="${escapeHtml(col.id)}" style="min-height:48px; font-size:15px; color:var(--danger);">
-        <span>🗑️</span><span>${t(lang, 'deleteCollection')}</span>
-      </button>
+      ${
+        showSearch
+          ? `
+        <div class="search-box">
+          <input id="detail-search-input" type="search" class="search-input" placeholder="${escapeHtml(t(lang, 'searchPeoplePlaceholder'))}" value="${escapeHtml(query)}" autocomplete="off" />
+          <button type="button" class="search-clear-btn" data-action="clear-detail-search" aria-label="${t(lang, 'closeSheet')}" style="display:${query ? 'grid' : 'none'};">✕</button>
+        </div>`
+          : ''
+      }
 
+      <section id="detail-person-list" class="person-list" aria-label="People">
+        ${renderDetailPersonListHtml(col, lang, activeTab, query)}
+      </section>
+
+      ${renderMoreSheet(col, lang)}
+      ${renderEditCollectionSheet(col, lang)}
+      ${renderEditPersonSheet(col, lang)}
       ${renderAddPeopleSheet(col, lang)}
+      ${renderPasteListSheet(lang)}
       ${renderConfirmSheet(lang)}
       ${renderShareCardSheet(col, lang)}
       ${renderHisaabSheet(col, lang)}
       ${renderReceiptSheet(col, lang)}
+      ${renderQrPosterSheet(col, lang)}
       ${renderProModal(lang)}
-
-      <div class="bottom-bar">
-        ${
-          tally.pendingCount > 0
-            ? `
-          <button
-            type="button"
-            class="btn-wa"
-            data-action="open-share-screen"
-            data-id="${escapeHtml(col.id)}"
-          >
-            ${WHATSAPP_SVG}
-            <span>${t(lang, 'remindAllCount', { count: tally.pendingCount })}</span>
-          </button>
-        `
-            : `
-          <button
-            type="button"
-            class="btn-wa"
-            data-action="share-summary-wa"
-            data-id="${escapeHtml(col.id)}"
-          >
-            ${WHATSAPP_SVG}
-            <span>${t(lang, 'shareSummaryWa')}</span>
-          </button>
-        `
-        }
-      </div>
-
       ${renderMarkPaidSheet(col, lang)}
       ${renderUndoToast(lang)}
     </main>
@@ -1489,7 +1799,7 @@ function qrPosterDataFor(col) {
   // The poster is shared to the whole group, so it may carry an amount only when every person still pending
   // owes the same. With different amounts it is an open-amount QR (each payer types their own).
   const pendingShares = col.people
-    .map((p, idx) => (p.status === 'paid' ? null : getPersonSharePaise(col, p, idx)))
+    .map((p, idx) => (p.status === 'paid' ? null : getPersonRemainingPaise(col, p, idx)))
     .filter((v) => v !== null);
   const sameForAll = pendingShares.length > 0 && pendingShares.every((v) => v === pendingShares[0]);
   const sharePaise = sameForAll ? pendingShares[0] : 0;
@@ -1539,7 +1849,7 @@ function renderShareScreen(collectionId) {
     ? col.people.findIndex((p) => p.id === currentPerson.id)
     : 0;
   const sharePaise = currentPerson
-    ? getPersonSharePaise(col, currentPerson, currentPersonIdxInCol)
+    ? getPersonRemainingPaise(col, currentPerson, currentPersonIdxInCol)
     : tally.perPersonDisplayPaise;
 
   const vpa = appContext.state.settings.vpa || '';
@@ -1585,9 +1895,6 @@ function renderShareScreen(collectionId) {
             aria-label="Back"
           >←</button>
           <h1 class="screen-title">${t(lang, 'remindTitle')}</h1>
-        </div>
-        <div class="header-right">
-          ${renderLanguageToggle()}
         </div>
       </header>
 
@@ -1798,6 +2105,19 @@ function renderSettingsScreen() {
       </section>
 
       <section style="background:var(--card-white); border:1px solid var(--card-border); border-radius:20px; padding:16px; display:flex; flex-direction:column; gap:10px;">
+        <div style="font-size:16px; font-weight:800; color:var(--ink);">🌍 ${t(lang, 'countryCodeTitle')}</div>
+        <p style="margin:0; font-size:13px; color:var(--ink-soft); font-weight:600; line-height:1.4;">${t(lang, 'countryCodeHint')}</p>
+        <select id="settings-cc-select" class="text-input" style="min-height:48px;">
+          ${COMMON_COUNTRY_CODES.map((c) => `<option value="${c.code}" ${normalizeCountryCode(s.defaultCountryCode) === c.code ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join('')}
+        </select>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <span style="font-size:18px; font-weight:800; color:var(--ink-soft);">+</span>
+          <input id="settings-cc-input" type="tel" inputmode="numeric" maxlength="4" class="text-input" style="min-height:48px; flex:1;" placeholder="${escapeHtml(t(lang, 'countryCodeCustomLabel'))}" value="${escapeHtml(normalizeCountryCode(s.defaultCountryCode))}" />
+          <button type="button" class="btn-primary" style="width:auto; min-width:100px; min-height:48px; font-size:16px; padding:8px 16px;" data-action="save-cc-settings">${t(lang, 'save')}</button>
+        </div>
+      </section>
+
+      <section style="background:var(--card-white); border:1px solid var(--card-border); border-radius:20px; padding:16px; display:flex; flex-direction:column; gap:10px;">
         <button type="button" class="btn-secondary" data-action="export-backup">
           <span>⬇️</span>
           <span>${t(lang, 'exportBackup')}</span>
@@ -1922,10 +2242,14 @@ function handleNumpadInput(key) {
   renderApp();
 }
 
-function addDraftPerson(name, phoneStr, amountStr = '') {
+function defaultCc() {
+  return appContext.state?.settings?.defaultCountryCode || '91';
+}
+
+function addDraftPerson(name, phoneStr, amountStr = '', noteStr = '') {
   const cleanName = String(name || '').trim();
   if (!cleanName) return;
-  const { phone, rawPhone } = parsePhone(phoneStr || '');
+  const { phone, rawPhone } = parsePhone(phoneStr || '', defaultCc());
   const entry = {
     id: `dp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     name: cleanName,
@@ -1939,10 +2263,12 @@ function addDraftPerson(name, phoneStr, amountStr = '') {
     entry.amountPaise = rupeesToPaise(customNum);
     entry.customAmount = true;
   }
+  const cleanNote = String(noteStr || '').trim().slice(0, MAX_NOTE_LENGTH);
+  if (cleanNote) entry.note = cleanNote;
   appContext.wizard.people.push(entry);
 }
 
-function triggerUndoToast(personName, status, collectionId = '', personId = '') {
+function triggerUndoToast(personName, status, collectionId = '', personId = '', extra = {}) {
   if (appContext.undoToast && appContext.undoToast.timerId) {
     clearTimeout(appContext.undoToast.timerId);
   }
@@ -1953,7 +2279,7 @@ function triggerUndoToast(personName, status, collectionId = '', personId = '') 
     renderApp();
   }, 5000);
 
-  appContext.undoToast = { personName, status, collectionId, personId, timerId };
+  appContext.undoToast = { personName, status, collectionId, personId, ...extra, timerId };
 }
 
 async function copyText(text, targetKey) {
@@ -2001,6 +2327,17 @@ function downloadBlob(content, filename, mimeType) {
   URL.revokeObjectURL(url);
 }
 
+function bindMarkSheetButtons(container) {
+  container.querySelectorAll('[data-action="open-mark-sheet"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appContext.activeSheetPersonId = btn.getAttribute('data-person-id');
+      appContext.markPaidAmountStr = null;
+      appContext.markPaidError = '';
+      renderApp();
+    });
+  });
+}
+
 function bindEvents(root) {
   root.querySelectorAll('[data-action="set-lang"]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2018,7 +2355,8 @@ function bindEvents(root) {
     btn.addEventListener('click', () => {
       appContext.state = updateSettings(appContext.state, {
         lang: getLang(),
-        hasPickedLang: true
+        hasPickedLang: true,
+        countryCodeConfirmed: true
       });
       navigate('#home');
     });
@@ -2054,15 +2392,14 @@ function bindEvents(root) {
     });
   });
 
-  // Official Hisaab Sheet (Pro)
+  // Official Hisaab Sheet (live watermarked preview for free users, full export for Pro)
   root.querySelectorAll('[data-action="open-hisaab-sheet"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      appContext.billingNotice = '';
+      appContext.billingReason = '';
       if (!appContext.state.settings.isPro) {
-        appContext.proSheetOpen = true;
-        appContext.proSheetReason = '';
         trackPulseEvent(PULSE_EVENTS.PAYWALL_VIEW);
-        renderApp();
-        return;
+        maybeRetryBilling();
       }
       appContext.hisaabSheet = { collectionId: btn.getAttribute('data-id'), notice: '' };
       renderApp();
@@ -2073,12 +2410,15 @@ function bindEvents(root) {
     el.addEventListener('click', (e) => {
       if (e.target !== el) return;
       appContext.hisaabSheet = null;
+      appContext.billingNotice = '';
+      appContext.billingReason = '';
       renderApp();
     });
   });
 
   root.querySelectorAll('[data-action="hisaab-share-png"]').forEach((btn) => {
     btn.addEventListener('click', async () => {
+      if (!appContext.state.settings.isPro) return;
       const col = (appContext.state.collections || []).find((c) => c.id === btn.getAttribute('data-id'));
       if (!col || !appContext.hisaabSheet) return;
       const canvas = document.createElement('canvas');
@@ -2098,36 +2438,32 @@ function bindEvents(root) {
 
   root.querySelectorAll('[data-action="hisaab-print-pdf"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (!appContext.state.settings.isPro) return;
+      if (typeof window === 'undefined' || typeof window.print !== 'function') return;
       const col = (appContext.state.collections || []).find((c) => c.id === btn.getAttribute('data-id'));
       if (!col) return;
-      const html = renderHisaabPrintHtml(hisaabModelFor(col));
-      const win = window.open('', '_blank');
-      if (win) {
-        win.document.open();
-        win.document.write(html);
-        win.document.close();
-        win.focus();
-        setTimeout(() => win.print(), 250);
-      } else {
-        const slug = (col.title || 'hisaab').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'hisaab';
-        downloadBlob(html, `chanda-hisaab-${slug}.html`, 'text/html;charset=utf-8');
+      const printRoot = document.getElementById('hisaab-print-root');
+      if (printRoot) {
+        printRoot.innerHTML = renderHisaabPrintFragment(hisaabModelFor(col));
+        window.addEventListener('afterprint', () => {
+          printRoot.innerHTML = '';
+        }, { once: true });
       }
+      window.print();
       trackPulseEvent(PULSE_EVENTS.HISAAB_EXPORT);
     });
   });
 
-  // 1-Tap WhatsApp Payment Receipt Card (Pro)
+  // 1-Tap WhatsApp Payment Receipt Card (live watermarked preview for free users, shareable for Pro)
   root.querySelectorAll('[data-action="open-receipt-sheet"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      if (!appContext.state.settings.isPro) {
-        appContext.activeSheetPersonId = null;
-        appContext.proSheetOpen = true;
-        appContext.proSheetReason = '';
-        trackPulseEvent(PULSE_EVENTS.PAYWALL_VIEW);
-        renderApp();
-        return;
-      }
       appContext.activeSheetPersonId = null;
+      appContext.billingNotice = '';
+      appContext.billingReason = '';
+      if (!appContext.state.settings.isPro) {
+        trackPulseEvent(PULSE_EVENTS.PAYWALL_VIEW);
+        maybeRetryBilling();
+      }
       appContext.receiptSheet = {
         collectionId: btn.getAttribute('data-id'),
         personId: btn.getAttribute('data-person-id'),
@@ -2141,12 +2477,15 @@ function bindEvents(root) {
     el.addEventListener('click', (e) => {
       if (e.target !== el) return;
       appContext.receiptSheet = null;
+      appContext.billingNotice = '';
+      appContext.billingReason = '';
       renderApp();
     });
   });
 
   root.querySelectorAll('[data-action="receipt-share-wa"]').forEach((btn) => {
     btn.addEventListener('click', async () => {
+      if (!appContext.state.settings.isPro) return;
       const col = (appContext.state.collections || []).find((c) => c.id === btn.getAttribute('data-id'));
       const personId = btn.getAttribute('data-person-id');
       if (!col || !personId || !appContext.receiptSheet) return;
@@ -2167,14 +2506,42 @@ function bindEvents(root) {
     });
   });
 
+  root.querySelectorAll('[data-action="open-more-sheet"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appContext.moreSheetOpen = true;
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="close-more-sheet"]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      if (e.target !== el && !el.classList.contains('btn-secondary')) return;
+      appContext.moreSheetOpen = false;
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="more-qr-poster"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appContext.moreSheetOpen = false;
+      const id = btn.getAttribute('data-id');
+      const vpa = appContext.state.settings.vpa || '';
+      if (isValidVpa(vpa)) {
+        appContext.qrPosterOpen = true;
+        appContext.qrPosterNotice = '';
+        renderApp();
+      } else {
+        navigate(`#share/${id}`);
+      }
+    });
+  });
+
   // Reuse Group / Start next collection with same group (Pro)
   root.querySelectorAll('[data-action="reuse-group"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      appContext.moreSheetOpen = false;
       if (!appContext.state.settings.isPro) {
-        appContext.proSheetOpen = true;
-        appContext.proSheetReason = '';
-        trackPulseEvent(PULSE_EVENTS.PAYWALL_VIEW);
-        renderApp();
+        openProModal('');
         return;
       }
       const col = (appContext.state.collections || []).find((c) => c.id === btn.getAttribute('data-id'));
@@ -2194,6 +2561,7 @@ function bindEvents(root) {
 
   root.querySelectorAll('[data-action="open-share-card"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      appContext.moreSheetOpen = false;
       appContext.shareCard = { collectionId: btn.getAttribute('data-id'), includeNames: false, notice: '' };
       renderApp();
     });
@@ -2264,9 +2632,43 @@ function bindEvents(root) {
   root.querySelectorAll('[data-action="open-collection"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.getAttribute('data-id');
+      appContext.detailSearch = '';
       navigate(`#detail/${id}`);
     });
   });
+
+  root.querySelectorAll('[data-action="set-detail-tab"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-id');
+      const tab = btn.getAttribute('data-tab') || 'pending';
+      appContext.detailTabByCol = { ...(appContext.detailTabByCol || {}), [id]: tab };
+      renderApp();
+    });
+  });
+
+  const detailSearchInput = root.querySelector('#detail-search-input');
+  const clearSearchBtn = root.querySelector('[data-action="clear-detail-search"]');
+  if (detailSearchInput) {
+    detailSearchInput.addEventListener('input', (e) => {
+      appContext.detailSearch = e.target.value;
+      if (clearSearchBtn) clearSearchBtn.style.display = appContext.detailSearch ? 'grid' : 'none';
+      const colId = appContext.route.params.id;
+      const col = (appContext.state.collections || []).find((c) => c.id === colId);
+      const listEl = root.querySelector('#detail-person-list');
+      if (col && listEl) {
+        listEl.innerHTML = renderDetailPersonListHtml(col, getLang(), getDetailTab(col), appContext.detailSearch);
+        bindMarkSheetButtons(listEl);
+      }
+    });
+  }
+  if (clearSearchBtn) {
+    clearSearchBtn.addEventListener('click', () => {
+      appContext.detailSearch = '';
+      renderApp();
+      const el = document.getElementById('detail-search-input');
+      if (el) el.focus();
+    });
+  }
 
   root.querySelectorAll('[data-action="dismiss-play-banner"]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2285,6 +2687,7 @@ function bindEvents(root) {
 
   root.querySelectorAll('[data-action="toggle-archive-collection"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      appContext.moreSheetOpen = false;
       const id = btn.getAttribute('data-id');
       const col = (appContext.state.collections || []).find((c) => c.id === id);
       if (!col) return;
@@ -2293,10 +2696,7 @@ function bindEvents(root) {
         appContext.state = setCollectionStatus(appContext.state, id, nextStatus);
       } catch (err) {
         if (err && err.code === 'PRO_LIMIT_REACHED') {
-          appContext.proSheetOpen = true;
-          appContext.proSheetReason = 'limit';
-          trackPulseEvent(PULSE_EVENTS.PAYWALL_VIEW);
-          renderApp();
+          openProModal('limit');
           return;
         }
         throw err;
@@ -2311,11 +2711,9 @@ function bindEvents(root) {
 
   root.querySelectorAll('[data-action="export-collection-csv"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      appContext.moreSheetOpen = false;
       if (!appContext.state.settings.isPro) {
-        appContext.proSheetOpen = true;
-        appContext.proSheetReason = '';
-        trackPulseEvent(PULSE_EVENTS.PAYWALL_VIEW);
-        renderApp();
+        openProModal('');
         return;
       }
       const id = btn.getAttribute('data-id');
@@ -2331,10 +2729,7 @@ function bindEvents(root) {
   root.querySelectorAll('[data-action="start-new-collection"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (!canCreateCollection(appContext.state)) {
-        appContext.proSheetOpen = true;
-        appContext.proSheetReason = 'limit';
-        trackPulseEvent(PULSE_EVENTS.PAYWALL_VIEW);
-        renderApp();
+        openProModal('limit');
         return;
       }
       const lang = getLang();
@@ -2356,12 +2751,7 @@ function bindEvents(root) {
 
   root.querySelectorAll('[data-action="open-pro-sheet"]').forEach((el) => {
     el.addEventListener('click', () => {
-      appContext.proSheetOpen = true;
-      appContext.proSheetReason = '';
-      appContext.billingNotice = '';
-      appContext.billingReason = '';
-      trackPulseEvent(PULSE_EVENTS.PAYWALL_VIEW);
-      renderApp();
+      openProModal('');
     });
   });
 
@@ -2439,6 +2829,7 @@ function bindEvents(root) {
   // Delete collection / wipe all (confirm sheet)
   root.querySelectorAll('[data-action="ask-delete-collection"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      appContext.moreSheetOpen = false;
       const col = (appContext.state.collections || []).find((c) => c.id === btn.getAttribute('data-id'));
       if (!col) return;
       appContext.confirm = { kind: 'collection', id: col.id, title: col.title, count: col.people.length };
@@ -2457,6 +2848,178 @@ function bindEvents(root) {
       renderApp();
     });
   });
+  root.querySelectorAll('[data-action="open-edit-collection"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appContext.moreSheetOpen = false;
+      const col = (appContext.state.collections || []).find((c) => c.id === btn.getAttribute('data-id'));
+      if (!col) return;
+      const basePaise = col.amountMode === 'total' ? col.totalTargetPaise : col.amountPerPersonPaise;
+      appContext.editCollectionSheet = {
+        collectionId: col.id,
+        title: col.title || '',
+        type: col.type || 'gift',
+        deadline: col.deadline || '',
+        amountMode: col.amountMode === 'total' ? 'total' : 'perPerson',
+        amountStr: String(Math.max(1, Math.round((basePaise || 100) / 100)))
+      };
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="close-edit-collection"]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      if (e.target !== el && !el.classList.contains('btn-secondary')) return;
+      appContext.editCollectionSheet = null;
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="edit-col-type"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!appContext.editCollectionSheet) return;
+      appContext.editCollectionSheet.type = btn.getAttribute('data-type') || 'gift';
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="edit-col-mode"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!appContext.editCollectionSheet) return;
+      appContext.editCollectionSheet.amountMode = btn.getAttribute('data-mode') === 'total' ? 'total' : 'perPerson';
+      renderApp();
+    });
+  });
+
+  const editColForm = root.querySelector('#edit-collection-form');
+  if (editColForm) {
+    const titleEl = root.querySelector('#edit-col-title');
+    const deadlineEl = root.querySelector('#edit-col-deadline');
+    const amtEl = root.querySelector('#edit-col-amount');
+    if (titleEl) titleEl.addEventListener('input', (e) => { if (appContext.editCollectionSheet) appContext.editCollectionSheet.title = e.target.value; });
+    if (deadlineEl) deadlineEl.addEventListener('input', (e) => { if (appContext.editCollectionSheet) appContext.editCollectionSheet.deadline = e.target.value; });
+    if (amtEl) amtEl.addEventListener('input', (e) => { if (appContext.editCollectionSheet) appContext.editCollectionSheet.amountStr = e.target.value; });
+    editColForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const ec = appContext.editCollectionSheet;
+      if (!ec) return;
+      const col = (appContext.state.collections || []).find((c) => c.id === ec.collectionId);
+      if (!col) return;
+      const payload = {
+        collectionId: ec.collectionId,
+        title: ec.title,
+        type: ec.type,
+        deadline: ec.deadline
+      };
+      if (!collectionHasPayments(col)) {
+        const num = Number(String(ec.amountStr || '').trim());
+        if (Number.isFinite(num) && num > 0) {
+          payload.amountMode = ec.amountMode;
+          if (ec.amountMode === 'total') payload.totalTargetPaise = rupeesToPaise(num);
+          else payload.amountPerPersonPaise = rupeesToPaise(num);
+        }
+      }
+      appContext.state = editCollection(appContext.state, payload);
+      appContext.editCollectionSheet = null;
+      renderApp();
+    });
+  }
+
+  root.querySelectorAll('[data-action="open-edit-person"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const colId = btn.getAttribute('data-id');
+      const personId = btn.getAttribute('data-person-id');
+      const col = (appContext.state.collections || []).find((c) => c.id === colId);
+      const person = col?.people.find((p) => p.id === personId);
+      if (!col || !person) return;
+      appContext.activeSheetPersonId = null;
+      const customAmt = person.customAmount && typeof person.amountPaise === 'number'
+        ? (Number.isInteger(person.amountPaise / 100) ? String(person.amountPaise / 100) : (person.amountPaise / 100).toFixed(2))
+        : '';
+      appContext.editPersonSheet = {
+        collectionId: colId,
+        personId,
+        name: person.name || '',
+        phone: person.rawPhone || person.phone || '',
+        amountStr: customAmt,
+        note: person.note || ''
+      };
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="close-edit-person"]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      if (e.target !== el && !el.classList.contains('btn-secondary')) return;
+      appContext.editPersonSheet = null;
+      renderApp();
+    });
+  });
+
+  const editPersonForm = root.querySelector('#edit-person-form');
+  if (editPersonForm) {
+    const nEl = root.querySelector('#edit-person-name');
+    const pEl = root.querySelector('#edit-person-phone');
+    const aEl = root.querySelector('#edit-person-amount');
+    const noteEl = root.querySelector('#edit-person-note');
+    if (nEl) nEl.addEventListener('input', (e) => { if (appContext.editPersonSheet) appContext.editPersonSheet.name = e.target.value; });
+    if (pEl) pEl.addEventListener('input', (e) => { if (appContext.editPersonSheet) appContext.editPersonSheet.phone = e.target.value; });
+    if (aEl) aEl.addEventListener('input', (e) => { if (appContext.editPersonSheet) appContext.editPersonSheet.amountStr = e.target.value; });
+    if (noteEl) noteEl.addEventListener('input', (e) => { if (appContext.editPersonSheet) appContext.editPersonSheet.note = e.target.value; });
+    editPersonForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const ep = appContext.editPersonSheet;
+      if (!ep || !ep.name.trim()) return;
+      const col = (appContext.state.collections || []).find((c) => c.id === ep.collectionId);
+      const oldPerson = col?.people.find((p) => p.id === ep.personId);
+      const phoneChanged = oldPerson && ep.phone.trim() !== String(oldPerson.rawPhone || oldPerson.phone || '').trim();
+      const parsed = phoneChanged ? parsePhone(ep.phone, defaultCc()) : null;
+      const amtNum = Number(String(ep.amountStr || '').trim());
+      const amountPaise = ep.amountStr.trim() !== '' && Number.isFinite(amtNum) && amtNum > 0 ? rupeesToPaise(amtNum) : 0;
+
+      appContext.state = editPerson(appContext.state, {
+        collectionId: ep.collectionId,
+        personId: ep.personId,
+        name: ep.name.trim(),
+        ...(parsed ? { phone: parsed.phone, rawPhone: parsed.rawPhone } : {}),
+        amountPaise,
+        note: ep.note
+      });
+      appContext.editPersonSheet = null;
+      renderApp();
+    });
+  }
+
+  root.querySelectorAll('[data-action="ask-remove-person"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const colId = btn.getAttribute('data-id');
+      const personId = btn.getAttribute('data-person-id');
+      const col = (appContext.state.collections || []).find((c) => c.id === colId);
+      const idx = col ? col.people.findIndex((p) => p.id === personId) : -1;
+      const person = idx >= 0 ? col.people[idx] : null;
+      if (!col || !person) return;
+      appContext.activeSheetPersonId = null;
+      const hasRecorded = person.status === 'paid' || person.status === 'partial';
+      if (hasRecorded) {
+        const paidPaise = getPersonPaidPaise(col, person, idx);
+        appContext.confirm = {
+          kind: 'remove-person-step1',
+          collectionId: colId,
+          personId,
+          name: person.name,
+          amountStr: inr(paidPaise)
+        };
+      } else {
+        appContext.confirm = {
+          kind: 'remove-person',
+          collectionId: colId,
+          personId,
+          name: person.name
+        };
+      }
+      renderApp();
+    });
+  });
+
   root.querySelectorAll('[data-action="confirm-ok"]').forEach((el) => {
     el.addEventListener('click', () => {
       const c = appContext.confirm;
@@ -2473,6 +3036,17 @@ function bindEvents(root) {
         appContext.settingsNotice = t(lang, 'wipeDone');
         applyTheme();
         navigate('#settings');
+      } else if (c.kind === 'remove-person-step1') {
+        appContext.confirm = {
+          kind: 'remove-person-paid-final',
+          collectionId: c.collectionId,
+          personId: c.personId,
+          name: c.name,
+          amountStr: c.amountStr
+        };
+      } else if (c.kind === 'remove-person' || c.kind === 'remove-person-paid-final') {
+        appContext.state = removePerson(appContext.state, c.collectionId, c.personId);
+        clearUndo();
       }
       renderApp();
     });
@@ -2481,7 +3055,7 @@ function bindEvents(root) {
   // Add people to an existing collection
   root.querySelectorAll('[data-action="open-add-people"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      appContext.addDraft = { name: '', phone: '', amount: '', people: [], message: '' };
+      appContext.addDraft = { name: '', phone: '', amount: '', note: '', people: [], message: '' };
       appContext.addPeopleOpen = true;
       renderApp();
       const el = document.getElementById('add-name-input');
@@ -2506,24 +3080,29 @@ function bindEvents(root) {
     const n = root.querySelector('#add-name-input');
     const p = root.querySelector('#add-phone-input');
     const a = root.querySelector('#add-amount-input');
+    const nt = root.querySelector('#add-note-input');
     if (n) n.addEventListener('input', (e) => { appContext.addDraft.name = e.target.value; });
     if (p) p.addEventListener('input', (e) => { appContext.addDraft.phone = e.target.value; });
     if (a) a.addEventListener('input', (e) => { appContext.addDraft.amount = e.target.value; });
+    if (nt) nt.addEventListener('input', (e) => { appContext.addDraft.note = e.target.value; });
     addForm.addEventListener('submit', (e) => {
       e.preventDefault();
       const name = appContext.addDraft.name.trim();
       if (!name) return;
-      const { phone, rawPhone } = parsePhone(appContext.addDraft.phone);
+      const { phone, rawPhone } = parsePhone(appContext.addDraft.phone, defaultCc());
       const entry = { name, phone, rawPhone, avatarColor: avatarColor(name) };
       const customNum = Number(String(appContext.addDraft.amount || '').trim());
       if (Number.isFinite(customNum) && customNum > 0) {
         entry.amountPaise = rupeesToPaise(customNum);
         entry.customAmount = true;
       }
+      const note = String(appContext.addDraft.note || '').trim().slice(0, MAX_NOTE_LENGTH);
+      if (note) entry.note = note;
       appContext.addDraft.people.push(entry);
       appContext.addDraft.name = '';
       appContext.addDraft.phone = '';
       appContext.addDraft.amount = '';
+      appContext.addDraft.note = '';
       renderApp();
       const el = document.getElementById('add-name-input');
       if (el) el.focus();
@@ -2540,7 +3119,7 @@ function bindEvents(root) {
               const name = (Array.isArray(c.name) ? c.name[0] : c.name) || '';
               const tel = (Array.isArray(c.tel) ? c.tel[0] : c.tel) || '';
               if (name) {
-                const { phone, rawPhone } = parsePhone(tel);
+                const { phone, rawPhone } = parsePhone(tel, defaultCc());
                 appContext.addDraft.people.push({ name: String(name).trim(), phone, rawPhone, avatarColor: avatarColor(name) });
               }
             }
@@ -2566,6 +3145,89 @@ function bindEvents(root) {
       appContext.state = addPeopleToCollection(appContext.state, id, people);
       appContext.addPeopleOpen = false;
       appContext.addDraft = { name: '', phone: '', people: [], message: '' };
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="open-paste-list"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appContext.pasteSheet = {
+        target: btn.getAttribute('data-target') === 'add' ? 'add' : 'wizard',
+        text: '',
+        rows: null,
+        checked: [],
+        notice: ''
+      };
+      renderApp();
+      const ta = document.getElementById('paste-list-textarea');
+      if (ta) ta.focus();
+    });
+  });
+
+  root.querySelectorAll('[data-action="close-paste-list"]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      if (e.target !== el && !el.classList.contains('btn-secondary')) return;
+      appContext.pasteSheet = null;
+      renderApp();
+    });
+  });
+
+  const pasteTextarea = root.querySelector('#paste-list-textarea');
+  if (pasteTextarea) {
+    pasteTextarea.addEventListener('input', (e) => {
+      if (appContext.pasteSheet) appContext.pasteSheet.text = e.target.value;
+    });
+  }
+
+  root.querySelectorAll('[data-action="preview-paste-list"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!appContext.pasteSheet) return;
+      const lang = getLang();
+      const rows = parsePeopleList(appContext.pasteSheet.text, defaultCc());
+      appContext.pasteSheet.rows = rows;
+      appContext.pasteSheet.checked = rows.map((r) => !r.duplicate);
+      appContext.pasteSheet.notice = rows.length === 0 ? t(lang, 'noLinesParsed') : '';
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="toggle-paste-row"]').forEach((box) => {
+    box.addEventListener('change', () => {
+      if (!appContext.pasteSheet) return;
+      const idx = Number(box.getAttribute('data-index'));
+      appContext.pasteSheet.checked[idx] = box.checked;
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="confirm-paste-list"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ps = appContext.pasteSheet;
+      if (!ps || !Array.isArray(ps.rows)) return;
+      const chosen = ps.rows.filter((_, idx) => ps.checked[idx]);
+      if (!chosen.length) return;
+      const base = Date.now();
+      const mapped = chosen.map((r, idx) => {
+        const entry = {
+          id: `dp_${base}_${idx + 1}_${Math.random().toString(36).slice(2, 5)}`,
+          name: r.name,
+          phone: r.phone,
+          rawPhone: r.rawPhone,
+          avatarColor: r.avatarColor,
+          status: 'pending'
+        };
+        if (typeof r.amountPaise === 'number' && r.amountPaise > 0) {
+          entry.amountPaise = r.amountPaise;
+          entry.customAmount = true;
+        }
+        return entry;
+      });
+      if (ps.target === 'add') {
+        appContext.addDraft.people.push(...mapped);
+      } else {
+        appContext.wizard.people.push(...mapped);
+      }
+      appContext.pasteSheet = null;
       renderApp();
     });
   });
@@ -2685,6 +3347,7 @@ function bindEvents(root) {
     const nameInput = root.querySelector('#person-name-input');
     const phoneInput = root.querySelector('#person-phone-input');
     const amountInput = root.querySelector('#person-amount-input');
+    const noteInput = root.querySelector('#person-note-input');
     if (nameInput) {
       nameInput.addEventListener('input', (e) => {
         appContext.wizard.draftName = e.target.value;
@@ -2700,13 +3363,19 @@ function bindEvents(root) {
         appContext.wizard.draftAmount = e.target.value;
       });
     }
+    if (noteInput) {
+      noteInput.addEventListener('input', (e) => {
+        appContext.wizard.draftNote = e.target.value;
+      });
+    }
     manualForm.addEventListener('submit', (e) => {
       e.preventDefault();
       if (!appContext.wizard.draftName.trim()) return;
-      addDraftPerson(appContext.wizard.draftName, appContext.wizard.draftPhone, appContext.wizard.draftAmount);
+      addDraftPerson(appContext.wizard.draftName, appContext.wizard.draftPhone, appContext.wizard.draftAmount, appContext.wizard.draftNote);
       appContext.wizard.draftName = '';
       appContext.wizard.draftPhone = '';
       appContext.wizard.draftAmount = '';
+      appContext.wizard.draftNote = '';
       renderApp();
       const nextName = document.getElementById('person-name-input');
       if (nextName) nextName.focus();
@@ -2758,18 +3427,13 @@ function bindEvents(root) {
   });
 
   // Detail & Mark-Paid sheet handlers
-  root.querySelectorAll('[data-action="open-mark-sheet"]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      appContext.activeSheetPersonId = btn.getAttribute('data-person-id');
-      appContext.markPaidAmountStr = '';
-      renderApp();
-    });
-  });
+  bindMarkSheetButtons(root);
 
   root.querySelectorAll('[data-action="close-mark-sheet"]').forEach((el) => {
     el.addEventListener('click', () => {
       appContext.activeSheetPersonId = null;
-      appContext.markPaidAmountStr = '';
+      appContext.markPaidAmountStr = null;
+      appContext.markPaidError = '';
       renderApp();
     });
   });
@@ -2778,6 +3442,7 @@ function bindEvents(root) {
   if (markAmountInput) {
     markAmountInput.addEventListener('input', (e) => {
       appContext.markPaidAmountStr = e.target.value;
+      appContext.markPaidError = '';
     });
   }
 
@@ -2790,29 +3455,42 @@ function bindEvents(root) {
       const personIdx = col ? col.people.findIndex((p) => p.id === personId) : -1;
       const person = personIdx >= 0 ? col.people[personIdx] : null;
       if (!col || !person) return;
-      const wasPaid = person.status === 'paid';
+      const hadPayment = person.status === 'paid' || person.status === 'partial';
+      const isPartial = person.status === 'partial';
       const defaultSharePaise = getPersonSharePaise(col, person, personIdx);
-      const enteredNum = Number(String(appContext.markPaidAmountStr || '').trim());
-      const customPaise =
-        appContext.markPaidAmountStr.trim() !== '' &&
-        Number.isFinite(enteredNum) &&
-        enteredNum > 0 &&
-        rupeesToPaise(enteredNum) !== defaultSharePaise
-          ? rupeesToPaise(enteredNum)
-          : undefined;
+      const prevPaidPaise = isPartial ? getPersonPaidPaise(col, person, personIdx) : 0;
+      const remainingPaise = getPersonRemainingPaise(col, person, personIdx);
+      const inputPaise = isPartial ? remainingPaise : defaultSharePaise;
+      const defaultRupees = Number.isInteger(inputPaise / 100) ? String(inputPaise / 100) : (inputPaise / 100).toFixed(2);
+      const rawStr = appContext.markPaidAmountStr !== null ? appContext.markPaidAmountStr : defaultRupees;
+      const parsed = parseMarkPaidRupees(rawStr);
+      if (!parsed.ok) {
+        appContext.markPaidError = t(getLang(), 'markPaidAmountError');
+        renderApp();
+        return;
+      }
+      const addedPaise = parsed.paise;
+      const totalPaidPaise = isPartial ? prevPaidPaise + addedPaise : addedPaise;
 
       appContext.state = setPersonPaymentStatus(appContext.state, {
         collectionId,
         personId,
         status: 'paid',
         method,
-        amountPaise: customPaise
+        amountPaise: totalPaidPaise === defaultSharePaise && !isPartial ? undefined : totalPaidPaise
       });
-      trackPaymentMarked(collectionId, wasPaid); // anonymous count, real collections only (lib/pulse-track.js)
+      const updatedCol = (appContext.state.collections || []).find((c) => c.id === collectionId);
+      const updatedPerson = updatedCol?.people.find((p) => p.id === personId);
+      const resultStatus = updatedPerson?.status || 'paid';
+      trackPaymentMarked(collectionId, hadPayment); // anonymous count, real collections only (lib/pulse-track.js)
       appContext.activeSheetPersonId = null;
-      appContext.markPaidAmountStr = '';
+      appContext.markPaidAmountStr = null;
+      appContext.markPaidError = '';
       appContext.justPaidPersonId = personId;
-      triggerUndoToast(person.name, 'paid', collectionId, personId);
+      triggerUndoToast(person.name, resultStatus, collectionId, personId, {
+        paidPaise: totalPaidPaise,
+        duePaise: defaultSharePaise
+      });
       renderApp();
     });
   });
@@ -3031,6 +3709,27 @@ function bindEvents(root) {
     });
   });
 
+  const ccSelect = root.querySelector('#settings-cc-select');
+  const ccInput = root.querySelector('#settings-cc-input');
+  if (ccSelect && ccInput) {
+    ccSelect.addEventListener('change', (e) => {
+      ccInput.value = e.target.value;
+    });
+  }
+  root.querySelectorAll('[data-action="save-cc-settings"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const lang = getLang();
+      const raw = ccInput ? ccInput.value : '';
+      const cc = normalizeCountryCode(raw);
+      appContext.state = updateSettings(appContext.state, {
+        defaultCountryCode: cc,
+        countryCodeConfirmed: true
+      });
+      appContext.settingsNotice = `${t(lang, 'countryCodeSaved')} (+${cc})`;
+      renderApp();
+    });
+  });
+
   // Settings screen handlers
   root.querySelectorAll('[data-action="save-upi-settings"]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -3089,10 +3788,7 @@ function bindEvents(root) {
   root.querySelectorAll('[data-action="export-csv"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (!appContext.state.settings.isPro) {
-        appContext.proSheetOpen = true;
-        appContext.proSheetReason = '';
-        trackPulseEvent(PULSE_EVENTS.PAYWALL_VIEW);
-        renderApp();
+        openProModal('');
         return;
       }
       const csv = exportCollectionsCsv(appContext.state.collections);
@@ -3115,6 +3811,19 @@ function bindEvents(root) {
 async function boot() {
   await initI18n();
   appContext.state = loadState();
+  // First-run guess only: never silently override after the user has picked language or confirmed country code
+  if (
+    !appContext.state.settings.hasPickedLang &&
+    !appContext.state.settings.countryCodeConfirmed &&
+    appContext.state.collections.length === 0 &&
+    typeof navigator !== 'undefined' &&
+    navigator.language
+  ) {
+    const guessed = guessCountryCodeFromLocale(navigator.language);
+    if (guessed && guessed !== appContext.state.settings.defaultCountryCode) {
+      appContext.state = updateSettings(appContext.state, { defaultCountryCode: guessed });
+    }
+  }
   applyTheme();
   if (window.matchMedia) {
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme());
@@ -3145,6 +3854,10 @@ async function boot() {
   window.addEventListener('hashchange', () => {
     appContext.route = parseHash(window.location.hash);
     appContext.activeSheetPersonId = null;
+    appContext.moreSheetOpen = false;
+    appContext.pasteSheet = null;
+    appContext.editPersonSheet = null;
+    appContext.editCollectionSheet = null;
     renderApp();
   });
 

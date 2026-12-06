@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { registerTranslations, t } from '../lib/i18n.js';
 import { buildShareCardModel, drawShareCardToCanvas, LINK_SHORT } from '../lib/share-card.js';
-import { wrapText, shareOrDownloadBlob } from '../lib/canvas-share.js';
+import { wrapText, shareOrDownloadBlob, shareOrDownloadBlobs } from '../lib/canvas-share.js';
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'i18n');
 for (const lang of ['en', 'hi', 'hinglish']) registerTranslations(lang, JSON.parse(fs.readFileSync(path.join(dir, `${lang}.json`), 'utf8')));
@@ -115,4 +115,40 @@ test('shareOrDownloadBlob: Web Share with a file first, download fallback, cance
   assert.equal(r3.method, 'cancelled');
   const r4 = await shareOrDownloadBlob({ ...opts, nav: null, FileCtor: null });
   assert.equal(r4.method, 'download');
+});
+
+test('shareOrDownloadBlobs: shares multiple page PNGs together via Web Share and falls back to downloading each', async () => {
+  class FakeFile {
+    constructor(parts, name, o) {
+      this.name = name;
+      this.type = o.type;
+    }
+  }
+  const items = [
+    { blob: { size: 10 }, filename: 'hisaab-p1.png' },
+    { blob: { size: 20 }, filename: 'hisaab-p2.png' }
+  ];
+  let shared = null;
+  const r1 = await shareOrDownloadBlobs({
+    items,
+    title: 'Hisaab',
+    text: 'Summary',
+    FileCtor: FakeFile,
+    nav: { share: async (d) => { shared = d; }, canShare: () => true },
+    download: () => true
+  });
+  assert.equal(r1.method, 'web-share');
+  assert.deepEqual(shared.files.map((f) => f.name), ['hisaab-p1.png', 'hisaab-p2.png']);
+
+  const downloaded = [];
+  const r2 = await shareOrDownloadBlobs({
+    items,
+    title: 'Hisaab',
+    text: 'Summary',
+    FileCtor: null,
+    nav: null,
+    download: (_b, name) => { downloaded.push(name); return true; }
+  });
+  assert.equal(r2.method, 'download');
+  assert.deepEqual(downloaded, ['hisaab-p1.png', 'hisaab-p2.png']);
 });

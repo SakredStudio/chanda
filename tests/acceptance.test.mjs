@@ -215,3 +215,53 @@ test('acceptance: PWA manifest and sw.js cache list reference existing relative 
     assert.ok(fs.existsSync(diskPath), `sw.js asset missing on disk: ${relPath}`);
   }
 });
+
+test('acceptance: language toggle is only on Home and Settings; Detail has More sheet and 3 top actions', () => {
+  const appJs = fs.readFileSync(path.join(appDir, 'app.js'), 'utf8');
+  const sliceBetween = (start, end) => {
+    const i = appJs.indexOf(start);
+    const j = appJs.indexOf(end, i + start.length);
+    assert.ok(i !== -1 && j !== -1, `Missing section ${start} .. ${end}`);
+    return appJs.slice(i, j);
+  };
+
+  const homeSrc = sliceBetween('function renderHomeScreen()', 'function renderWizardDots(');
+  const createSrc = sliceBetween('function renderCreateScreen()', 'function renderMarkPaidSheet(');
+  const detailSrc = sliceBetween('function renderDetailScreen(', 'function renderQrPosterSheet(');
+  const shareSrc = sliceBetween('function renderShareScreen(', 'function renderSettingsScreen(');
+  const settingsSrc = sliceBetween('function renderSettingsScreen()', 'export function renderApp(');
+
+  assert.ok(homeSrc.includes('renderLanguageToggle()'), 'Home must keep language toggle');
+  assert.ok(settingsSrc.includes('renderLanguageToggle()'), 'Settings must keep language toggle');
+  assert.ok(!createSrc.includes('renderLanguageToggle()'), 'Create must not have language toggle');
+  assert.ok(!detailSrc.includes('renderLanguageToggle()'), 'Detail must not have language toggle');
+  assert.ok(!shareSrc.includes('renderLanguageToggle()'), 'Share must not have language toggle');
+
+  assert.ok(detailSrc.includes('open-more-sheet'), 'Detail must have More button');
+  assert.ok(detailSrc.includes('detail-actions-bar'), 'Detail must have 3-action strip above list');
+  const afterList = detailSrc.slice(detailSrc.indexOf('id="detail-person-list"'));
+  assert.ok(!afterList.includes('reuse-group'), 'Detail must not stack reuse-group below list');
+  assert.ok(!afterList.includes('export-collection-csv'), 'Detail must not stack CSV below list');
+});
+
+test('acceptance: Hisaab print uses same-page window.print with no .html download fallback', () => {
+  const appJs = fs.readFileSync(path.join(appDir, 'app.js'), 'utf8');
+  assert.ok(!appJs.includes('text/html'), 'app.js must not fall back to downloading an .html file');
+  assert.ok(!appJs.includes("window.open('', '_blank')"), 'app.js must not open a new blank window for print');
+  assert.ok(appJs.includes('hisaab-print-root'), 'app.js must render into same-page print container');
+});
+
+test('acceptance: S3 mark-paid sheet rejects 0/empty amounts using parseMarkPaidRupees and markPaidError', () => {
+  const appJs = fs.readFileSync(path.join(appDir, 'app.js'), 'utf8');
+  assert.ok(appJs.includes('parseMarkPaidRupees('), 'confirm-mark-paid must validate via parseMarkPaidRupees');
+  assert.ok(appJs.includes('markPaidError'), 'Mark-paid sheet must surface an inline validation error');
+});
+
+test('acceptance: S8 undo toast stacks full-width name above compact actions at 360px', () => {
+  const appJs = fs.readFileSync(path.join(appDir, 'app.js'), 'utf8');
+  const html = fs.readFileSync(path.join(appDir, 'index.html'), 'utf8');
+  assert.ok(appJs.includes('undo-toast-stacked'), 'renderUndoToast must stack name above actions when receipt action is shown');
+  assert.ok(appJs.includes('undo-toast-msg'), 'renderUndoToast must wrap message in .undo-toast-msg');
+  assert.ok(appJs.includes('receiptShortBtn'), 'renderUndoToast must use short receipt button label');
+  assert.ok(html.includes('.undo-toast-stacked'), 'index.html must style .undo-toast-stacked');
+});

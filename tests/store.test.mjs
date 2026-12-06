@@ -19,6 +19,11 @@ import {
   setPersonCustomAmount,
   setCollectionStatus,
   exportCollectionsCsv,
+  editPerson,
+  removePerson,
+  editCollection,
+  collectionHasPayments,
+  MAX_NOTE_LENGTH,
   FREE_COLLECTION_LIMIT
 } from '../lib/store.js';
 import { computeTally, getPersonSharePaise } from '../lib/tally.js';
@@ -228,23 +233,26 @@ test('store: setCollectionStatus archives and unarchives collections cleanly', (
   assert.equal(state.collections[0].status, 'active');
 });
 
-test('store: exportCollectionsCsv includes UTF-8 BOM, AmountINR column, and Hindi names', () => {
+test('store: exportCollectionsCsv includes UTF-8 BOM, DueINR & PaidINR columns, and Hindi names', () => {
   const col = {
     id: 'c1',
     title: 'दिवाली पूजा',
     amountMode: 'perPerson',
     amountPerPersonPaise: 50100,
     people: [
-      { id: 'p1', name: 'प्रिया शर्मा', phone: '919876543210', status: 'paid', method: 'online', paidAt: '2026-10-22T10:00:00Z' },
-      { id: 'p2', name: 'Amit', phone: '', status: 'pending' }
+      { id: 'p1', name: 'प्रिया शर्मा', phone: '919876543210', status: 'paid', method: 'online', paidAt: '2026-10-22T10:00:00Z', note: 'Flat 402' },
+      { id: 'p2', name: 'Amit', phone: '', status: 'pending' },
+      { id: 'p3', name: 'Ramesh', phone: '', status: 'partial', method: 'cash', paidPaise: 20100 }
     ]
   };
   const csv = exportCollectionsCsv([col]);
   assert.ok(csv.startsWith('\uFEFF'), 'CSV must start with UTF-8 BOM for Excel Hindi support');
   const lines = csv.slice(1).split('\n');
-  assert.equal(lines[0], 'Collection,Person,Phone,AmountINR,Status,Method,PaidAt');
-  assert.ok(lines[1].includes('"दिवाली पूजा","प्रिया शर्मा","919876543210","501","paid","online"'));
-  assert.ok(lines[2].includes('"Amit","","501","pending"'));
+  assert.equal(lines[0], 'Collection,Person,Phone,DueINR,PaidINR,Status,Method,PaidAt,Note');
+  assert.ok(lines[1].includes('"दिवाली पूजा","प्रिया शर्मा","919876543210","501","501","paid","online"'));
+  assert.ok(lines[1].endsWith('"Flat 402"'));
+  assert.ok(lines[2].includes('"Amit","","501","0","pending"'));
+  assert.ok(lines[3].includes('"Ramesh","","501","201","partial","cash"'));
 });
 
 test('store: duplicateGroupForNewCollection copies members as fresh pending entries', () => {
@@ -390,6 +398,178 @@ test('store: CSV export neutralises cells a spreadsheet would run as a formula',
     }
   ]);
   const lines = csv.split('\n');
-  assert.ok(lines[1].startsWith('"\'=HYPERLINK(""http://x"")","\'+SUM(A1)","\'-1","100"'));
+  assert.ok(lines[1].startsWith('"\'=HYPERLINK(""http://x"")","\'+SUM(A1)","\'-1","100","0"'));
   assert.ok(lines[2].includes('"\'@cmd"'));
+});
+
+test('store: editPerson updates name, phone, due amount, and 60-char note; removePerson removes person & mirror', () => {
+  const storage = createMockStorage();
+  let state = createInitialState();
+  state = addCollection(
+    state,
+    {
+      id: 'c_edit',
+      type: 'festival',
+      title: 'Diwali',
+      amountMode: 'perPerson',
+      amountPerPersonPaise: 50000,
+      people: [
+        { id: 'p1', name: 'Priya', phone: '919811111111', rawPhone: '9811111111', status: 'pending', note: 'Flat 101' },
+        { id: 'p2', name: 'Amit', phone: '919822222222', status: 'partial', method: 'cash', paidPaise: 30000, paidAt: '2026-12-01T10:00:00Z' }
+      ]
+    },
+    storage
+  );
+
+  const longNote = 'A'.repeat(80);
+  assert.equal(MAX_NOTE_LENGTH, 60);
+  state = editPerson(
+    state,
+    {
+      collectionId: 'c_edit',
+      personId: 'p1',
+      name: 'Priya Sharma',
+      phone: '919899999999',
+      rawPhone: '9899999999',
+      amountPaise: 75000,
+      note: `  ${longNote}  `
+    },
+    storage
+  );
+
+  const p1 = state.collections[0].people[0];
+  assert.equal(p1.name, 'Priya Sharma');
+  assert.equal(p1.phone, '919899999999');
+  assert.equal(p1.amountPaise, 75000);
+  assert.equal(p1.customAmount, true);
+  assert.equal(p1.note.length, 60);
+
+  // Lowering due amount below/equal paidPaise on a partial payer upgrades them to paid
+  state = editPerson(state, { collectionId: 'c_edit', personId: 'p2', name: 'Amit', amountPaise: 30000 }, storage);
+  assert.equal(state.collections[0].people[1].status, 'paid');
+
+  state = removePerson(state, 'c_edit', 'p1', storage);
+  assert.equal(state.collections[0].people.length, 1);
+  assert.equal(state.people.length, 1);
+  assert.equal(state.collections[0].people[0].id, 'p2');
+});
+
+test('store: editCollection updates title/type/deadline and blocks amount edits after payments exist', () => {
+  const storage = createMockStorage();
+  let state = createInitialState();
+  state = addCollection(
+    state,
+    {
+      id: 'c_col',
+      type: 'gift',
+      title: 'Old Title',
+      amountMode: 'perPerson',
+      amountPerPersonPaise: 50000,
+      deadline: '20 Oct',
+      people: [{ id: 'p1', name: 'Priya', status: 'pending' }]
+    },
+    storage
+  );
+
+  assert.equal(collectionHasPayments(state.collections[0]), false);
+  state = editCollection(
+    state,
+    {
+      collectionId: 'c_col',
+      title: 'New Title',
+      type: 'festival',
+      deadline: '25 Oct',
+      amountMode: 'total',
+      totalTargetPaise: 100000
+    },
+    storage
+  );
+  assert.equal(state.collections[0].title, 'New Title');
+  assert.equal(state.collections[0].type, 'festival');
+  assert.equal(state.collections[0].deadline, '25 Oct');
+  assert.equal(state.collections[0].amountMode, 'total');
+  assert.equal(state.collections[0].totalTargetPaise, 100000);
+
+  state = setPersonPaymentStatus(state, { collectionId: 'c_col', personId: 'p1', status: 'paid', method: 'cash' }, storage);
+  assert.equal(collectionHasPayments(state.collections[0]), true);
+
+  // Title/type/deadline still editable; changing amount throws HAS_PAYMENTS
+  state = editCollection(state, { collectionId: 'c_col', title: 'Updated Again', deadline: '30 Oct' }, storage);
+  assert.equal(state.collections[0].title, 'Updated Again');
+  assert.throws(
+    () => editCollection(state, { collectionId: 'c_col', amountMode: 'perPerson', amountPerPersonPaise: 20000 }, storage),
+    (err) => err.code === 'HAS_PAYMENTS'
+  );
+});
+
+test('store: B1 editPerson preserves paid money across raise, lower, partial->paid, and total-mode clear', () => {
+  const storage = createMockStorage();
+  let state = createInitialState();
+  state = addCollection(
+    state,
+    {
+      id: 'c_b1',
+      type: 'festival',
+      title: 'Society Fund',
+      amountMode: 'perPerson',
+      amountPerPersonPaise: 50000, // ₹500 default
+      people: [
+        { id: 'sharma', name: 'Sharma ji', status: 'paid', method: 'cash', paidAt: '2026-12-01T10:00:00Z' },
+        { id: 'verma', name: 'Verma ji', status: 'paid', method: 'online', paidAt: '2026-12-01T10:05:00Z' },
+        { id: 'patel', name: 'Patel ji', status: 'paid', method: 'cash', paidPaise: 80000, amountPaise: 80000, customAmount: true, paidAt: '2026-12-01T10:10:00Z' },
+        { id: 'mehta', name: 'Mehta ji', status: 'partial', method: 'cash', paidPaise: 20000, paidAt: '2026-12-01T10:15:00Z' }
+      ]
+    },
+    storage
+  );
+  // Collected before any edit: 500 + 500 + 800 + 200 = 2000 (200000 paise)
+  assert.equal(computeTally(state.collections[0]).collectedPaise, 200000);
+
+  // 1. Paid ₹500, due raised to ₹1,000 -> becomes partial with paidPaise 50000, collected still ₹2,000
+  state = editPerson(state, { collectionId: 'c_b1', personId: 'sharma', name: 'Sharma ji', amountPaise: 100000 }, storage);
+  let col = state.collections[0];
+  let sharma = col.people.find((p) => p.id === 'sharma');
+  assert.equal(sharma.status, 'partial');
+  assert.equal(sharma.paidPaise, 50000);
+  assert.equal(sharma.amountPaise, 100000);
+  assert.equal(computeTally(col).collectedPaise, 200000);
+
+  // 2. Paid ₹500, due lowered to ₹300 -> stays paid with paidPaise 50000, collected still ₹2,000
+  state = editPerson(state, { collectionId: 'c_b1', personId: 'verma', name: 'Verma ji', amountPaise: 30000 }, storage);
+  col = state.collections[0];
+  const verma = col.people.find((p) => p.id === 'verma');
+  assert.equal(verma.status, 'paid');
+  assert.equal(verma.paidPaise, 50000);
+  assert.equal(verma.amountPaise, 30000);
+  assert.equal(computeTally(col).collectedPaise, 200000);
+
+  // 3. Partial ₹200 of ₹500, due lowered to ₹200 -> becomes paid, paidPaise dropped because paid === due
+  state = editPerson(state, { collectionId: 'c_b1', personId: 'mehta', name: 'Mehta ji', amountPaise: 20000 }, storage);
+  col = state.collections[0];
+  const mehta = col.people.find((p) => p.id === 'mehta');
+  assert.equal(mehta.status, 'paid');
+  assert.equal(mehta.paidPaise, undefined);
+  assert.equal(computeTally(col).collectedPaise, 200000);
+
+  // 4. Total mode: paid ₹400 custom due, clearing amount field -> collected unchanged
+  state = addCollection(
+    state,
+    {
+      id: 'c_b1_tot',
+      type: 'gift',
+      title: 'Team Gift',
+      amountMode: 'total',
+      totalTargetPaise: 100000,
+      people: [
+        { id: 'a', name: 'A', status: 'paid', method: 'cash', amountPaise: 40000, customAmount: true, paidAt: '2026-12-01T10:00:00Z' },
+        { id: 'b', name: 'B', status: 'pending' },
+        { id: 'c', name: 'C', status: 'pending' },
+        { id: 'd', name: 'D', status: 'pending' }
+      ]
+    },
+    storage
+  );
+  assert.equal(computeTally(state.collections[0]).collectedPaise, 40000);
+  state = editPerson(state, { collectionId: 'c_b1_tot', personId: 'a', name: 'A', amountPaise: 0 }, storage);
+  assert.equal(computeTally(state.collections[0]).collectedPaise, 40000);
 });

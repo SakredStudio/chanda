@@ -156,3 +156,10 @@ test('billing: no typed-in price anywhere; the only price shown is the one Googl
     assert.ok(!/₹\s?(99|149)\b/.test(src), `${f} must not contain a hard-coded Pro price`);
   }
 });
+
+test('billing: shouldAutoRetryBilling triggers once when not Pro, not available, and not already retrying', () => {
+  assert.equal(billing.shouldAutoRetryBilling({ isPro: false, billingAvailable: false, retrying: false }), true);
+  assert.equal(billing.shouldAutoRetryBilling({ isPro: true, billingAvailable: false, retrying: false }), false);
+  assert.equal(billing.shouldAutoRetryBilling({ isPro: false, billingAvailable: true, retrying: false }), false);
+  assert.equal(billing.shouldAutoRetryBilling({ isPro: false, billingAvailable: false, retrying: true }), false);
+});
