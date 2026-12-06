@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isValidVpa, build, renderQrSvg, drawQrPosterToCanvas } from '../lib/upi.js';
+import { isValidVpa, build, renderQrSvg, drawQrPosterToCanvas, drawPaymentPosterToCanvas } from '../lib/upi.js';
 
 test('upi.isValidVpa: validates something@handle loosely', () => {
   assert.equal(isValidVpa('rahul@okaxis'), true);
@@ -98,4 +98,31 @@ test('upi.drawQrPosterToCanvas: draws title, vpa, amount, deadline, and QR modul
   assert.ok(texts.includes('Rahul Sharma'));
   assert.ok(texts.includes('📅 25 Oct'));
   assert.ok(rects > 100, 'expected QR dark modules drawn via fillRect');
+});
+
+test('upi R2.3: drawPaymentPosterToCanvas draws text-only payment poster for non-INR with zero QR modules and zero UPI', () => {
+  const texts = [];
+  let rects = 0;
+  const base = {
+    fillText: (s) => texts.push(String(s)),
+    fillRect: () => { rects += 1; },
+    measureText: (s) => ({ width: String(s).length * 20 })
+  };
+  const ctx = new Proxy(base, { get: (o, k) => (k in o ? o[k] : () => {}), set: () => true });
+  const canvas = { getContext: () => ctx };
+  drawPaymentPosterToCanvas(canvas, {
+    title: 'Banff Trip',
+    payeeName: 'Rahul',
+    paymentDetails: 'Interac e-Transfer: rahul@example.com',
+    amountStr: 'CA$50',
+    headingLabel: 'How to pay',
+    noteLabel: 'Send payment using the details above'
+  });
+  assert.equal(canvas.width, 1080);
+  assert.equal(canvas.height, 1350);
+  assert.ok(texts.includes('Banff Trip'));
+  assert.ok(texts.includes('CA$50'));
+  assert.ok(texts.some((s) => s.includes('rahul@example.com')));
+  assert.ok(!texts.some((s) => s.toUpperCase().includes('UPI')), 'non-INR poster must not mention UPI');
+  assert.ok(rects <= 10, `expected zero QR modules on text-only poster, got ${rects} fillRect calls`);
 });

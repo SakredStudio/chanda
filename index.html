@@ -1335,6 +1335,65 @@
       display: none;
     }
 
+    /* R2.1 Kharcha 3-number strip */
+    .kharcha-card {
+      background: var(--card-white);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .kharcha-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+      text-align: center;
+    }
+
+    .kharcha-stat {
+      background: var(--cream);
+      border-radius: 10px;
+      padding: 6px 4px;
+    }
+
+    .kharcha-stat .k {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--ink-muted);
+    }
+
+    .kharcha-stat .v {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .kharcha-stat.collected .v { color: var(--green-deep); }
+    .kharcha-stat.spent .v { color: var(--pending-text); }
+    .kharcha-stat.balance.negative .v { color: var(--danger); }
+
+    .kharcha-manage-btn {
+      width: 100%;
+      min-height: 44px;
+      border-radius: 12px;
+      background: var(--toggle-track);
+      color: var(--ink-alt);
+      font-size: 14px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px 12px;
+    }
+
     @media print {
       body {
         background: #ffffff;

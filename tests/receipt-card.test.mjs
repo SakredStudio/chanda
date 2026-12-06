@@ -103,3 +103,18 @@ test('receipt-card: S6 part payment receipt shows partialNote only for partial s
   drawReceiptCardToCanvas({ getContext: () => ctx }, enModel);
   assert.ok(texts.includes('Part payment · ₹201 left'));
 });
+
+test('receipt-card R2.2: CAD/USD receipt formats amount and remaining balance in collection currency with zero ₹', () => {
+  const usdCol = {
+    id: 'col_usd',
+    title: 'Austin BBQ',
+    currency: 'USD',
+    amountMode: 'perPerson',
+    amountPerPersonPaise: 4000,
+    people: [{ id: 'p1', name: 'Lee', status: 'partial', method: 'online', paidPaise: 1500, paidAt: '2026-12-01T10:00:00Z' }]
+  };
+  const m = buildReceiptModel(usdCol, usdCol.people[0], 0, { organizerName: 'Sam', tr: tr('en') });
+  assert.equal(m.amountStr, '$15');
+  assert.equal(m.partialNote, 'Part payment · $25 left');
+  assert.ok(!m.shareText.includes('₹'));
+});

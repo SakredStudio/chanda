@@ -27,10 +27,21 @@ import {
   removePerson,
   editCollection,
   collectionHasPayments,
-  MAX_NOTE_LENGTH
+  collectionHasActivity,
+  addExpense,
+  editExpense,
+  removeExpense,
+  MAX_NOTE_LENGTH,
+  MAX_PAYMENT_DETAILS_LENGTH,
+  normalizePaymentDetails
 } from './lib/store.js';
 import {
-  inr,
+  money,
+  currencySymbol,
+  currencyOptionLabel,
+  normalizeCurrency,
+  SUPPORTED_CURRENCIES,
+  DEFAULT_CURRENCY,
   rupeesToPaise,
   parseMarkPaidRupees,
   avatarColor,
@@ -38,6 +49,7 @@ import {
   typeEmoji
 } from './lib/format.js';
 import { computeTally, getPersonSharePaise, getPersonPaidPaise, getPersonRemainingPaise } from './lib/tally.js';
+import { computeKharchaSummary, MAX_EXPENSE_TITLE_LENGTH, MAX_EXPENSE_NOTE_LENGTH } from './lib/kharcha.js';
 import {
   defaultPeopleTab,
   countPeopleTabs,
@@ -57,7 +69,7 @@ import {
   buildSummaryText,
   APP_LINK
 } from './lib/wa.js';
-import { isValidVpa, build as buildUpiUri, renderQrSvg, drawQrPosterToCanvas } from './lib/upi.js';
+import { isValidVpa, build as buildUpiUri, renderQrSvg, drawQrPosterToCanvas, drawPaymentPosterToCanvas } from './lib/upi.js';
 import {
   isPlayBillingAvailable,
   getProPrice,
@@ -96,6 +108,7 @@ export function createDefaultDraft() {
     type: 'gift',
     title: '',
     titleCustomized: false,
+    currency: DEFAULT_CURRENCY,
     amountMode: 'perPerson',
     amountStr: '500',
     people: [],
@@ -146,6 +159,7 @@ export const appContext = {
   pasteSheet: null, // { target: 'wizard' | 'add', text: '', rows: null, checked: [], notice: '' }
   editPersonSheet: null,
   editCollectionSheet: null,
+  expensesSheet: null,
   moreSheetOpen: false,
   confirm: null,
   inPlayApp: false, // running inside the Play-installed app (TWA), not a browser tab
@@ -339,11 +353,18 @@ function renderHisaabSheet(col, lang) {
     </div>`;
 }
 
+function resolvedPaymentDetails(col) {
+  if (normalizeCurrency(col?.currency) === 'INR') return '';
+  return normalizePaymentDetails(col?.paymentDetails || appContext.state?.settings?.paymentDetails || '');
+}
+
 function hisaabModelFor(col) {
   const lang = getLang();
+  const isInr = normalizeCurrency(col?.currency) === 'INR';
   return buildHisaabModel(col, {
     organizerName: appContext.state.settings.payeeName || '',
-    vpa: appContext.state.settings.vpa || '',
+    vpa: isInr ? appContext.state.settings.vpa || '' : '',
+    paymentDetails: isInr ? '' : resolvedPaymentDetails(col),
     tr: (key, vars) => t(lang, key, vars)
   });
 }
@@ -600,7 +621,7 @@ function renderEditPersonSheet(col, lang) {
             <input id="edit-person-phone" type="tel" class="text-input" style="min-height:48px;" value="${escapeHtml(ep.phone)}" />
           </label>
           <label style="display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:700; color:var(--ink-soft);">
-            <span>${t(lang, 'personDueLabel')}</span>
+            <span>${t(lang, 'personDueWithSym', { sym: currencySymbol(col.currency) })}</span>
             <input id="edit-person-amount" type="number" inputmode="decimal" min="0" class="text-input" style="min-height:48px;" value="${escapeHtml(ep.amountStr)}" />
           </label>
           <label style="display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:700; color:var(--ink-soft);">
@@ -614,10 +635,71 @@ function renderEditPersonSheet(col, lang) {
     </div>`;
 }
 
+function renderExpensesSheet(col, lang) {
+  const es = appContext.expensesSheet;
+  if (!es || es.collectionId !== col.id) return '';
+  const summary = computeKharchaSummary(col);
+  const curr = normalizeCurrency(col.currency);
+  const sym = currencySymbol(curr);
+  const isEditing = Boolean(es.editingId);
+  return `
+    <div class="scrim" data-action="close-expenses-sheet">
+      <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:92dvh; overflow-y:auto;">
+        <div class="sheet-handle"></div>
+        <div style="font-size:20px; font-weight:800; margin-bottom:10px;">💸 ${t(lang, 'expensesTitle')} (${summary.expenseCount})</div>
+        <div class="kharcha-grid" style="margin-bottom:12px;">
+          <div class="kharcha-stat collected"><div class="k">${t(lang, 'collected')}</div><div class="v">${escapeHtml(money(summary.collectedPaise, curr))}</div></div>
+          <div class="kharcha-stat spent"><div class="k">${t(lang, 'spent')}</div><div class="v">${escapeHtml(money(summary.spentPaise, curr))}</div></div>
+          <div class="kharcha-stat balance ${summary.balancePaise < 0 ? 'negative' : ''}"><div class="k">${t(lang, 'balance')}</div><div class="v">${escapeHtml(money(summary.balancePaise, curr))}</div></div>
+        </div>
+
+        <form id="expense-form" style="display:flex; flex-direction:column; gap:8px; background:var(--card-white); border:1px solid var(--card-border); border-radius:16px; padding:12px; margin-bottom:12px;">
+          <div style="font-size:14px; font-weight:800; color:var(--ink-soft);">${t(lang, isEditing ? 'editExpenseBtn' : 'addExpenseBtn')}</div>
+          <input id="expense-title-input" type="text" maxlength="${MAX_EXPENSE_TITLE_LENGTH}" class="text-input" style="min-height:44px;" placeholder="${escapeHtml(t(lang, 'expenseWhatPlaceholder'))}" aria-label="${escapeHtml(t(lang, 'expenseWhatLabel'))}" value="${escapeHtml(es.title)}" required />
+          <div style="display:flex; gap:8px;">
+            <input id="expense-amount-input" type="number" inputmode="decimal" min="1" step="0.01" class="text-input" style="min-height:44px; flex:1;" placeholder="${escapeHtml(t(lang, 'expenseAmountLabel'))} (${escapeHtml(sym)})" aria-label="${escapeHtml(t(lang, 'expenseAmountLabel'))}" value="${escapeHtml(es.amountStr)}" required />
+            <input id="expense-date-input" type="text" maxlength="24" class="text-input" style="min-height:44px; flex:1;" placeholder="${escapeHtml(t(lang, 'expenseDateLabel'))}" aria-label="${escapeHtml(t(lang, 'expenseDateLabel'))}" value="${escapeHtml(es.date)}" />
+          </div>
+          <input id="expense-note-input" type="text" maxlength="${MAX_EXPENSE_NOTE_LENGTH}" class="text-input" style="min-height:44px;" placeholder="${escapeHtml(t(lang, 'notePlaceholder'))}" value="${escapeHtml(es.note)}" />
+          ${es.error ? `<div data-testid="expense-error" style="font-size:13px; color:var(--danger); font-weight:700;">${escapeHtml(es.error)}</div>` : ''}
+          <div style="display:flex; gap:8px; margin-top:2px;">
+            <button type="submit" class="btn-primary" style="min-height:48px; flex:1; font-size:16px;">✓ ${t(lang, isEditing ? 'save' : 'addExpenseBtn')}</button>
+            ${isEditing ? `<button type="button" class="btn-secondary" data-action="cancel-edit-expense" style="min-height:48px; width:auto; padding:0 16px; font-size:14px;">${t(lang, 'cancel')}</button>` : ''}
+          </div>
+        </form>
+
+        ${
+          summary.expenses.length === 0
+            ? `<div style="font-size:14px; color:var(--ink-muted); font-weight:600; text-align:center; padding:10px 4px;">${t(lang, 'noExpensesYet')}</div>`
+            : `<div style="display:flex; flex-direction:column; gap:8px;">
+              ${summary.expenses
+                .map(
+                  (exp) => `
+                <div style="background:var(--card-white); border:1px solid var(--card-border); border-radius:14px; padding:10px 12px; display:flex; align-items:center; gap:8px;">
+                  <div style="flex:1; min-width:0;">
+                    <div style="font-size:15px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(exp.title)}</div>
+                    ${exp.date || exp.note ? `<div style="font-size:12px; color:var(--ink-muted);">${[escapeHtml(exp.date || ''), escapeHtml(exp.note || '')].filter(Boolean).join(' · ')}</div>` : ''}
+                  </div>
+                  <div style="font-size:15px; font-weight:800; color:var(--pending-text); white-space:nowrap;">${escapeHtml(money(exp.amountPaise, curr))}</div>
+                  <button type="button" class="icon-btn" style="width:40px; height:40px; font-size:16px;" data-action="open-edit-expense" data-id="${escapeHtml(col.id)}" data-expense-id="${escapeHtml(exp.id)}" aria-label="${t(lang, 'editExpenseBtn')}">✏️</button>
+                  <button type="button" class="icon-btn" style="width:40px; height:40px; font-size:16px; color:var(--danger);" data-action="delete-expense" data-id="${escapeHtml(col.id)}" data-expense-id="${escapeHtml(exp.id)}" aria-label="${t(lang, 'deleteExpenseBtn')}">🗑️</button>
+                </div>`
+                )
+                .join('')}
+            </div>`
+        }
+
+        <button type="button" class="btn-secondary" data-action="close-expenses-sheet" style="margin-top:12px;">${t(lang, 'closeSheet')}</button>
+      </div>
+    </div>`;
+}
+
 function renderEditCollectionSheet(col, lang) {
   const ec = appContext.editCollectionSheet;
   if (!ec || ec.collectionId !== col.id) return '';
   const locked = collectionHasPayments(col);
+  const currencyLocked = collectionHasActivity(col);
+  const editCurr = normalizeCurrency(ec.currency || col.currency);
   const types = ['gift', 'festival', 'trip', 'condolence', 'party', 'other'];
   return `
     <div class="scrim" data-action="close-edit-collection">
@@ -644,6 +726,21 @@ function renderEditCollectionSheet(col, lang) {
             <span>${t(lang, 'deadlineOptional')}</span>
             <input id="edit-col-deadline" type="text" class="text-input" style="min-height:48px;" placeholder="e.g. 25 October" value="${escapeHtml(ec.deadline)}" />
           </label>
+          <label style="display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:700; color:var(--ink-soft);">
+            <span>${t(lang, 'currencyLabel')}</span>
+            <select id="edit-col-currency" class="text-input" style="min-height:48px;" ${currencyLocked ? 'disabled' : ''}>
+              ${SUPPORTED_CURRENCIES.map((code) => `<option value="${code}" ${editCurr === code ? 'selected' : ''}>${escapeHtml(currencyOptionLabel(code))}</option>`).join('')}
+            </select>
+          </label>
+          ${currencyLocked ? `<div style="font-size:12px; color:var(--ink-muted); font-weight:600; margin-top:-4px;">${t(lang, 'currencyLockedReason')}</div>` : ''}
+          ${
+            editCurr !== 'INR'
+              ? `<label style="display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:700; color:var(--ink-soft);">
+              <span>${t(lang, 'paymentDetailsTitle')}</span>
+              <input id="edit-col-payment-details" type="text" maxlength="${MAX_PAYMENT_DETAILS_LENGTH}" class="text-input" style="min-height:48px;" placeholder="${escapeHtml(t(lang, 'paymentDetailsPlaceholder'))}" value="${escapeHtml(ec.paymentDetails ?? col.paymentDetails ?? '')}" />
+            </label>`
+              : ''
+          }
           ${
             locked
               ? `<div style="font-size:13px; color:var(--pending-text); background:var(--saffron-tint); padding:10px 12px; border-radius:12px; font-weight:700; line-height:1.4;">${t(lang, 'amountLockedReason')}</div>`
@@ -653,7 +750,7 @@ function renderEditCollectionSheet(col, lang) {
               <button type="button" class="mode-pill ${ec.amountMode === 'total' ? 'active' : ''}" data-action="edit-col-mode" data-mode="total">${t(lang, 'totalAmount')}</button>
             </div>
             <label style="display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:700; color:var(--ink-soft);">
-              <span>${ec.amountMode === 'total' ? t(lang, 'totalAmount') : t(lang, 'perPerson')} (₹)</span>
+              <span>${ec.amountMode === 'total' ? t(lang, 'totalAmount') : t(lang, 'perPerson')} (${escapeHtml(currencySymbol(editCurr))})</span>
               <input id="edit-col-amount" type="number" inputmode="decimal" min="1" class="text-input" style="min-height:48px;" value="${escapeHtml(ec.amountStr)}" />
             </label>`
           }
@@ -685,7 +782,7 @@ function renderAddPeopleSheet(col, lang) {
           <input id="add-name-input" type="text" class="text-input" style="min-height:48px;" placeholder="${escapeHtml(t(lang, 'personNamePlaceholder'))}" value="${escapeHtml(d.name)}" />
           <div style="display:flex; gap:8px;">
             <input id="add-phone-input" type="tel" class="text-input" style="min-height:48px; flex:1;" placeholder="${escapeHtml(t(lang, 'personPhonePlaceholder'))}" value="${escapeHtml(d.phone)}" />
-            <input id="add-amount-input" type="number" inputmode="decimal" min="0" class="text-input" style="min-height:48px; width:112px; flex-shrink:0;" placeholder="${escapeHtml(t(lang, 'customAmountPlaceholder'))}" value="${escapeHtml(d.amount || '')}" />
+            <input id="add-amount-input" type="number" inputmode="decimal" min="0" class="text-input" style="min-height:48px; width:112px; flex-shrink:0;" placeholder="${escapeHtml(t(lang, 'customAmountWithSym', { sym: currencySymbol(col.currency) }))}" value="${escapeHtml(d.amount || '')}" />
           </div>
           <input id="add-note-input" type="text" maxlength="${MAX_NOTE_LENGTH}" class="text-input" style="min-height:46px; font-size:15px;" placeholder="${escapeHtml(t(lang, 'notePlaceholder'))}" value="${escapeHtml(d.note || '')}" />
           <button type="submit" class="btn-primary" style="min-height:48px; font-size:17px;">${t(lang, 'addPersonBtn')}</button>
@@ -698,7 +795,7 @@ function renderAddPeopleSheet(col, lang) {
               <div style="flex:1; min-width:0;">
                 <div style="font-size:17px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(p.name)}</div>
                 <div style="font-size:13px; color:var(--ink-muted);">
-                  ${[escapeHtml(p.rawPhone), typeof p.amountPaise === 'number' ? inr(p.amountPaise) : '', escapeHtml(p.note || '')].filter(Boolean).join(' · ')}
+                  ${[escapeHtml(p.rawPhone), typeof p.amountPaise === 'number' ? money(p.amountPaise, col.currency) : '', escapeHtml(p.note || '')].filter(Boolean).join(' · ')}
                 </div>
               </div>
               <button type="button" class="remove-circle-btn" data-action="remove-add-person" data-index="${idx}" aria-label="Remove ${escapeHtml(p.name)}">✕</button>
@@ -921,8 +1018,8 @@ function renderLangPickScreen() {
 function renderCollectionCard(col, lang) {
   const tally = computeTally(col);
   const emoji = typeEmoji(col.type);
-  const collectedStr = inr(tally.collectedPaise);
-  const totalStr = inr(tally.totalPaise);
+  const collectedStr = money(tally.collectedPaise, col.currency);
+  const totalStr = money(tally.totalPaise, col.currency);
 
   return `
     <button
@@ -1091,6 +1188,8 @@ function renderPasteListSheet(lang) {
   if (!ps) return '';
   const rows = Array.isArray(ps.rows) ? ps.rows : null;
   const selectedCount = rows ? ps.checked.filter(Boolean).length : 0;
+  const activeCol = ps.target === 'add' ? (appContext.state.collections || []).find((c) => c.id === appContext.route.params.id) : null;
+  const pasteCurr = activeCol ? normalizeCurrency(activeCol.currency) : normalizeCurrency(appContext.wizard.currency);
   return `
     <div class="scrim" data-action="close-paste-list">
       <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:92dvh; overflow-y:auto;">
@@ -1118,7 +1217,7 @@ function renderPasteListSheet(lang) {
                     ${r.duplicate ? `<span style="font-size:11px; font-weight:800; color:var(--pending-text); background:var(--saffron-tint); padding:2px 7px; border-radius:999px; flex-shrink:0;">${t(lang, 'duplicateTag')}</span>` : ''}
                   </div>
                   <div style="font-size:12px; color:var(--ink-muted);">
-                    ${[escapeHtml(r.rawPhone), typeof r.amountPaise === 'number' ? inr(r.amountPaise) : ''].filter(Boolean).join(' · ')}
+                    ${[escapeHtml(r.rawPhone), typeof r.amountPaise === 'number' ? money(r.amountPaise, pasteCurr) : ''].filter(Boolean).join(' · ')}
                   </div>
                 </div>
               </label>`
@@ -1194,11 +1293,18 @@ function renderCreateScreen() {
     `;
   } else if (w.step === 1) {
     const numericRupees = Number(w.amountStr || '0');
-    const formattedAmount = inr(Math.round(numericRupees * 100));
+    const wCurr = normalizeCurrency(w.currency);
+    const formattedAmount = money(Math.round(numericRupees * 100), wCurr);
     const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0', '⌫'];
 
     bodyHtml = `
       <div class="amount-display-card">
+        <label style="display:flex; align-items:center; justify-content:center; gap:8px; width:100%; font-size:13px; font-weight:700; color:var(--ink-soft);">
+          <span>${t(lang, 'currencyLabel')}</span>
+          <select id="wizard-currency-select" class="text-input" style="min-height:44px; width:auto; padding:6px 10px; font-size:15px; font-weight:800;">
+            ${SUPPORTED_CURRENCIES.map((code) => `<option value="${code}" ${wCurr === code ? 'selected' : ''}>${escapeHtml(currencyOptionLabel(code))}</option>`).join('')}
+          </select>
+        </label>
         <div class="mode-pill-group" role="group" aria-label="Amount mode">
           <button
             type="button"
@@ -1301,7 +1407,7 @@ function renderCreateScreen() {
             min="0"
             class="text-input"
             style="min-height:48px; width:108px; flex-shrink:0;"
-            placeholder="${escapeHtml(t(lang, 'customAmountPlaceholder'))}"
+            placeholder="${escapeHtml(t(lang, 'customAmountWithSym', { sym: currencySymbol(w.currency) }))}"
             value="${escapeHtml(w.draftAmount || '')}"
           />
         </div>
@@ -1339,7 +1445,7 @@ function renderCreateScreen() {
             <div style="flex:1; min-width:0;">
               <div style="font-size:17px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(p.name)}</div>
               <div style="font-size:13px; color:var(--ink-muted);">
-                ${[escapeHtml(p.rawPhone), typeof p.amountPaise === 'number' ? inr(p.amountPaise) : '', escapeHtml(p.note || '')].filter(Boolean).join(' · ')}
+                ${[escapeHtml(p.rawPhone), typeof p.amountPaise === 'number' ? money(p.amountPaise, w.currency) : '', escapeHtml(p.note || '')].filter(Boolean).join(' · ')}
               </div>
             </div>
             <button
@@ -1409,11 +1515,12 @@ function renderMarkPaidSheet(col, lang) {
   const paidSoFarPaise = isPartial ? getPersonPaidPaise(col, person, idx) : 0;
   const remainingPaise = getPersonRemainingPaise(col, person, idx);
   const hasRecorded = person.status === 'paid' || isPartial;
-  const amountStr = inr(sharePaise);
+  const curr = normalizeCurrency(col.currency);
+  const amountStr = money(sharePaise, curr);
   const inputPaise = isPartial ? remainingPaise : sharePaise;
   const defaultRupees = Number.isInteger(inputPaise / 100) ? String(inputPaise / 100) : (inputPaise / 100).toFixed(2);
   const headerSub = isPartial
-    ? t(lang, 'partialProgress', { paid: inr(paidSoFarPaise), due: amountStr, left: inr(remainingPaise) })
+    ? t(lang, 'partialProgress', { paid: money(paidSoFarPaise, curr), due: amountStr, left: money(remainingPaise, curr) })
     : t(lang, 'paidQuestion', { amount: amountStr });
 
   return `
@@ -1431,7 +1538,7 @@ function renderMarkPaidSheet(col, lang) {
         </div>
 
         <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">
-          <label for="mark-paid-amount-input" style="font-size:14px; font-weight:800; color:var(--ink-soft); white-space:nowrap;">${t(lang, isPartial ? 'addPaymentLabel' : 'amountPaidLabel')}</label>
+          <label for="mark-paid-amount-input" style="font-size:14px; font-weight:800; color:var(--ink-soft); white-space:nowrap;">${t(lang, isPartial ? 'addPaymentWithSym' : 'amountPaidWithSym', { sym: currencySymbol(curr) })}</label>
           <input
             id="mark-paid-amount-input"
             type="number"
@@ -1509,13 +1616,14 @@ function renderMarkPaidSheet(col, lang) {
 
 function renderUndoToast(lang) {
   if (!appContext.undoToast) return '';
-  const { personName, status, collectionId, personId, paidPaise, duePaise } = appContext.undoToast;
+  const { personName, status, collectionId, personId, paidPaise, duePaise, currency } = appContext.undoToast;
+  const curr = normalizeCurrency(currency);
   const shortName = String(personName || '').split(' ')[0] || personName;
   const label =
     status === 'paid'
       ? t(lang, 'undoPaidToast', { name: shortName })
       : status === 'partial'
-        ? t(lang, 'undoPartialToast', { name: shortName, paid: inr(paidPaise || 0), due: inr(duePaise || 0) })
+        ? t(lang, 'undoPartialToast', { name: shortName, paid: money(paidPaise || 0, curr), due: money(duePaise || 0, curr) })
         : t(lang, 'undoUnpaidToast', { name: shortName });
   const showReceipt = (status === 'paid' || status === 'partial') && collectionId && personId;
 
@@ -1572,14 +1680,15 @@ function renderDetailPersonListHtml(col, lang, activeTab, query) {
       const showCustomAmount = p.customAmount || paidDiffers || (typeof p.amountPaise === 'number' && p.amountPaise !== col.amountPerPersonPaise);
       const methodLabel =
         p.method === 'online' ? t(lang, 'online') : t(lang, 'cash');
+      const curr = normalizeCurrency(col.currency);
       const statusPart = isPaid
         ? isJustPaid
           ? `${methodLabel} · ${t(lang, 'justNow')}`
           : methodLabel
         : isPartial
-          ? t(lang, 'partialProgress', { paid: inr(paidPaise), due: inr(sharePaise), left: inr(remainingPaise) })
+          ? t(lang, 'partialProgress', { paid: money(paidPaise, curr), due: money(sharePaise, curr), left: money(remainingPaise, curr) })
           : t(lang, 'pending');
-      const amountPart = paidDiffers ? `${inr(paidPaise)} / ${inr(sharePaise)}` : inr(sharePaise);
+      const amountPart = paidDiffers ? `${money(paidPaise, curr)} / ${money(sharePaise, curr)}` : money(sharePaise, curr);
       const subText = !isPartial && showCustomAmount ? `${amountPart} · ${statusPart}` : statusPart;
 
       const nudgeMsg = buildNudgeMessage({
@@ -1587,7 +1696,8 @@ function renderDetailPersonListHtml(col, lang, activeTab, query) {
         person: p,
         personIndex: idx,
         lang,
-        vpa,
+        vpa: normalizeCurrency(col.currency) === 'INR' ? vpa : '',
+        paymentDetails: resolvedPaymentDetails(col),
         customTemplate
       });
       const personWaHref = waLink(p.phone || '', nudgeMsg);
@@ -1647,6 +1757,7 @@ function renderDetailPersonListHtml(col, lang, activeTab, query) {
 
 function renderMoreSheet(col, lang) {
   if (!appContext.moreSheetOpen) return '';
+  const isInr = normalizeCurrency(col.currency) === 'INR';
   return `
     <div class="scrim" data-action="close-more-sheet">
       <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:90dvh; overflow-y:auto;">
@@ -1654,7 +1765,7 @@ function renderMoreSheet(col, lang) {
         <div style="font-size:20px; font-weight:800; margin-bottom:12px;">${t(lang, 'moreActions')}</div>
         <div class="more-menu-list">
           <button type="button" class="more-menu-item" data-action="more-qr-poster" data-id="${escapeHtml(col.id)}">
-            <span>📲</span><span>${t(lang, 'qrPosterTitle')}</span>
+            <span>📲</span><span>${t(lang, isInr ? 'qrPosterTitle' : 'paymentPosterTitle')}</span>
           </button>
           <button type="button" class="more-menu-item" data-action="open-share-card" data-id="${escapeHtml(col.id)}">
             <span>🖼️</span><span>${t(lang, 'shareCardBtn')}</span>
@@ -1688,9 +1799,10 @@ function renderDetailScreen(collectionId) {
   }
 
   const tally = computeTally(col);
+  const curr = normalizeCurrency(col.currency);
   const emoji = typeEmoji(col.type);
-  const collectedStr = inr(tally.collectedPaise);
-  const totalStr = inr(tally.totalPaise);
+  const collectedStr = money(tally.collectedPaise, curr);
+  const totalStr = money(tally.totalPaise, curr);
   const activeTab = getDetailTab(col);
   const tabCounts = countPeopleTabs(col.people);
   const showSearch = shouldShowSearch(col.people);
@@ -1727,6 +1839,21 @@ function renderDetailScreen(collectionId) {
         </div>
       </section>
 
+      ${(() => {
+        const kharcha = computeKharchaSummary(col);
+        return `
+      <section class="kharcha-card" data-testid="kharcha-strip">
+        <div class="kharcha-grid">
+          <div class="kharcha-stat collected"><div class="k">${t(lang, 'collected')}</div><div class="v">${escapeHtml(money(kharcha.collectedPaise, curr))}</div></div>
+          <div class="kharcha-stat spent"><div class="k">${t(lang, 'spent')}</div><div class="v">${escapeHtml(money(kharcha.spentPaise, curr))}</div></div>
+          <div class="kharcha-stat balance ${kharcha.balancePaise < 0 ? 'negative' : ''}"><div class="k">${t(lang, 'balance')}</div><div class="v">${escapeHtml(money(kharcha.balancePaise, curr))}</div></div>
+        </div>
+        <button type="button" class="kharcha-manage-btn" data-action="open-expenses-sheet" data-id="${escapeHtml(col.id)}">
+          <span>💸</span><span>${t(lang, 'expensesTitle')} (${kharcha.expenseCount}) · + ${t(lang, 'addExpenseBtn')}</span>
+        </button>
+      </section>`;
+      })()}
+
       <div class="detail-actions-bar" role="group" aria-label="Actions">
         <button type="button" class="detail-action-btn wa" data-action="open-share-screen" data-id="${escapeHtml(col.id)}">
           <span>💬</span><span>${t(lang, 'remindTitle')}</span>
@@ -1760,6 +1887,7 @@ function renderDetailScreen(collectionId) {
       </section>
 
       ${renderMoreSheet(col, lang)}
+      ${renderExpensesSheet(col, lang)}
       ${renderEditCollectionSheet(col, lang)}
       ${renderEditPersonSheet(col, lang)}
       ${renderAddPeopleSheet(col, lang)}
@@ -1778,15 +1906,16 @@ function renderDetailScreen(collectionId) {
 
 function renderQrPosterSheet(col, lang) {
   if (!appContext.qrPosterOpen) return '';
+  const isInr = normalizeCurrency(col.currency) === 'INR';
   return `
     <div class="scrim" data-action="close-qr-poster">
       <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:92dvh; overflow-y:auto;">
         <div class="sheet-handle"></div>
-        <div style="font-size:20px; font-weight:800; margin-bottom:10px;">${t(lang, 'qrPosterTitle')}</div>
-        <canvas id="qr-poster-canvas" width="1080" height="1350" style="width:100%; max-width:340px; aspect-ratio:4/5; display:block; margin:0 auto 12px; border-radius:16px; border:1px solid var(--card-border);" aria-label="${t(lang, 'qrPosterTitle')}"></canvas>
+        <div style="font-size:20px; font-weight:800; margin-bottom:10px;">${t(lang, isInr ? 'qrPosterTitle' : 'paymentPosterTitle')}</div>
+        <canvas id="qr-poster-canvas" width="1080" height="1350" style="width:100%; max-width:340px; aspect-ratio:4/5; display:block; margin:0 auto 12px; border-radius:16px; border:1px solid var(--card-border);" aria-label="${t(lang, isInr ? 'qrPosterTitle' : 'paymentPosterTitle')}"></canvas>
         ${appContext.qrPosterNotice ? `<div style="font-size:14px; color:var(--green-deep); font-weight:700; margin:6px 0;">${escapeHtml(appContext.qrPosterNotice)}</div>` : ''}
         <button type="button" class="btn-wa" data-action="share-qr-poster" data-id="${escapeHtml(col.id)}" style="margin-top:8px;">
-          ${WHATSAPP_SVG}<span>${t(lang, 'qrPosterShare')}</span>
+          ${WHATSAPP_SVG}<span>${t(lang, isInr ? 'qrPosterShare' : 'paymentPosterShare')}</span>
         </button>
         <button type="button" class="btn-secondary" data-action="close-qr-poster" style="margin-top:10px;">${t(lang, 'closeSheet')}</button>
       </div>
@@ -1795,7 +1924,7 @@ function renderQrPosterSheet(col, lang) {
 
 function qrPosterDataFor(col) {
   const lang = getLang();
-  const tally = computeTally(col);
+  const isInr = normalizeCurrency(col.currency) === 'INR';
   // The poster is shared to the whole group, so it may carry an amount only when every person still pending
   // owes the same. With different amounts it is an open-amount QR (each payer types their own).
   const pendingShares = col.people
@@ -1803,20 +1932,26 @@ function qrPosterDataFor(col) {
     .filter((v) => v !== null);
   const sameForAll = pendingShares.length > 0 && pendingShares.every((v) => v === pendingShares[0]);
   const sharePaise = sameForAll ? pendingShares[0] : 0;
-  const vpa = appContext.state.settings.vpa || '';
+  const vpa = isInr ? appContext.state.settings.vpa || '' : '';
+  const paymentDetails = isInr ? '' : resolvedPaymentDetails(col);
   const payeeName = appContext.state.settings.payeeName || '';
-  const includeAmount = appContext.qrIncludeAmount && sameForAll && sharePaise > 0;
-  const upiUri = isValidVpa(vpa)
-    ? buildUpiUri({ vpa, payeeName, amountPaise: sharePaise, includeAmount, collectionName: col.title })
-    : '';
+  const includeAmount = (isInr ? appContext.qrIncludeAmount : true) && sameForAll && sharePaise > 0;
+  const upiUri =
+    isInr && isValidVpa(vpa)
+      ? buildUpiUri({ vpa, payeeName, amountPaise: sharePaise, includeAmount, collectionName: col.title })
+      : '';
   return {
+    isInr,
     title: col.title,
     payeeName,
     vpa,
-    amountStr: includeAmount && sharePaise > 0 ? inr(sharePaise) : t(lang, 'qrPosterOpenAmount'),
+    paymentDetails,
+    amountStr: includeAmount && sharePaise > 0 ? money(sharePaise, col.currency) : isInr ? t(lang, 'qrPosterOpenAmount') : '',
     deadline: col.deadline || '',
     upiUri,
     scanLabel: t(lang, 'qrPosterScanNote'),
+    headingLabel: t(lang, 'paymentPosterHeading'),
+    noteLabel: t(lang, 'paymentPosterNote'),
     footerText: t(lang, 'shareCardFooter', { link: 'chanda.sakredstudio.ca' })
   };
 }
@@ -1827,7 +1962,12 @@ function paintQrPosterPreview() {
   if (!canvas) return;
   const col = (appContext.state.collections || []).find((c) => c.id === appContext.route.params.id);
   if (!col) return;
-  drawQrPosterToCanvas(canvas, qrPosterDataFor(col));
+  const data = qrPosterDataFor(col);
+  if (data.isInr) {
+    drawQrPosterToCanvas(canvas, data);
+  } else {
+    drawPaymentPosterToCanvas(canvas, data);
+  }
 }
 
 function renderShareScreen(collectionId) {
@@ -1852,7 +1992,9 @@ function renderShareScreen(collectionId) {
     ? getPersonRemainingPaise(col, currentPerson, currentPersonIdxInCol)
     : tally.perPersonDisplayPaise;
 
-  const vpa = appContext.state.settings.vpa || '';
+  const isInr = normalizeCurrency(col.currency) === 'INR';
+  const vpa = isInr ? appContext.state.settings.vpa || '' : '';
+  const payDetails = isInr ? '' : resolvedPaymentDetails(col);
   const payeeName = appContext.state.settings.payeeName || '';
   const customTemplate = appContext.state.settings.isPro
     ? appContext.state.settings.customNudgeTemplate
@@ -1864,23 +2006,26 @@ function renderShareScreen(collectionId) {
     personIndex: currentPersonIdxInCol,
     lang,
     vpa,
+    paymentDetails: payDetails,
     customTemplate
   });
 
-  const hasValidVpa = isValidVpa(vpa);
+  const hasValidVpa = isInr && isValidVpa(vpa);
   let qrContentHtml = '';
-  if (hasValidVpa) {
-    const upiUri = buildUpiUri({
-      vpa,
-      payeeName,
-      amountPaise: sharePaise,
-      includeAmount: appContext.qrIncludeAmount,
-      collectionName: col.title
-    });
-    qrContentHtml = renderQrSvg(upiUri, 3);
-  } else {
-    // No fallback VPA ever: the organizer must set their own UPI ID in Settings.
-    qrContentHtml = `<button type="button" data-action="open-settings" style="font-size:12px; color:var(--pending-text); text-align:center; padding:8px; min-height:44px; font-weight:700; line-height:1.35;">${t(lang, vpa ? 'vpaInvalid' : 'vpaMissing')}</button>`;
+  if (isInr) {
+    if (hasValidVpa) {
+      const upiUri = buildUpiUri({
+        vpa,
+        payeeName,
+        amountPaise: sharePaise,
+        includeAmount: appContext.qrIncludeAmount,
+        collectionName: col.title
+      });
+      qrContentHtml = renderQrSvg(upiUri, 3);
+    } else {
+      // No fallback VPA ever: the organizer must set their own UPI ID in Settings.
+      qrContentHtml = `<button type="button" data-action="open-settings" style="font-size:12px; color:var(--pending-text); text-align:center; padding:8px; min-height:44px; font-weight:700; line-height:1.35;">${t(lang, vpa ? 'vpaInvalid' : 'vpaMissing')}</button>`;
+    }
   }
 
   return `
@@ -1929,6 +2074,9 @@ function renderShareScreen(collectionId) {
       </div>
       <div class="wa-bubble-preview" data-testid="wa-message-preview">${escapeHtml(previewMsg)}</div>
 
+      ${
+        isInr
+          ? `
       <div class="upi-qr-row">
         <div class="upi-card">
           <label for="share-vpa-input" style="font-size:13px; color:var(--ink-muted); font-weight:700;">
@@ -1972,6 +2120,38 @@ function renderShareScreen(collectionId) {
         </label>
       `
           : ''
+      }`
+          : `
+      <div class="upi-card" data-testid="payment-details-card" style="gap:6px;">
+        <label for="share-payment-details-input" style="font-size:13px; color:var(--ink-muted); font-weight:700;">
+          ${t(lang, 'paymentDetailsTitle')}
+        </label>
+        <input
+          id="share-payment-details-input"
+          type="text"
+          maxlength="${MAX_PAYMENT_DETAILS_LENGTH}"
+          data-id="${escapeHtml(col.id)}"
+          value="${escapeHtml(payDetails)}"
+          placeholder="${escapeHtml(t(lang, 'paymentDetailsPlaceholder'))}"
+          style="border:none; border-bottom:1.5px dashed var(--btn-border); background:transparent; font-size:17px; font-weight:700; color:var(--green-deep); width:100%; min-height:44px; outline:none; padding:4px 0;"
+        />
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+          <button
+            type="button"
+            data-action="copy-payment-details"
+            data-id="${escapeHtml(col.id)}"
+            ${payDetails ? '' : 'disabled'}
+            style="font-size:13px; color:var(--ink-muted); font-weight:700; min-height:44px; display:flex; align-items:center; opacity:${payDetails ? '1' : '0.45'};"
+          >
+            ${appContext.copiedTarget === 'paymentDetails' ? t(lang, 'copied') : t(lang, 'tapToCopy')}
+          </button>
+          ${
+            payDetails
+              ? `<button type="button" class="copy-pill-btn" data-action="open-qr-poster">🖼️ ${t(lang, 'paymentPosterTitle')}</button>`
+              : `<span data-testid="payment-details-missing" style="font-size:12px; color:var(--pending-text); font-weight:700;">${t(lang, 'paymentDetailsMissing')}</span>`
+          }
+        </div>
+      </div>`
       }
 
       <div class="summary-link-card">
@@ -1979,7 +2159,7 @@ function renderShareScreen(collectionId) {
         <div style="flex:1; min-width:0;">
           <div style="font-size:13px; color:var(--link-text-soft); font-weight:700;">${t(lang, 'liveTally')}</div>
           <div style="font-size:15px; font-weight:800; color:var(--link-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-            ${inr(tally.collectedPaise)} / ${inr(tally.totalPaise)} (${tally.paidCount}/${tally.totalCount} ✓)
+            ${money(tally.collectedPaise, col.currency)} / ${money(tally.totalPaise, col.currency)} (${tally.paidCount}/${tally.totalCount} ✓)
           </div>
         </div>
         <button type="button" class="copy-pill-btn" data-action="copy-summary">
@@ -2095,6 +2275,20 @@ function renderSettingsScreen() {
             class="text-input"
             value="${escapeHtml(s.vpa || '')}"
             placeholder="rahul@okaxis"
+          />
+        </div>
+
+        <div style="display:flex; flex-direction:column; gap:4px;">
+          <label for="settings-payment-details-input" style="font-size:13px; font-weight:700; color:var(--ink-soft);">
+            ${t(lang, 'paymentDetailsLabel')}
+          </label>
+          <input
+            id="settings-payment-details-input"
+            type="text"
+            maxlength="${MAX_PAYMENT_DETAILS_LENGTH}"
+            class="text-input"
+            value="${escapeHtml(s.paymentDetails || '')}"
+            placeholder="${escapeHtml(t(lang, 'paymentDetailsPlaceholder'))}"
           />
         </div>
 
@@ -2525,8 +2719,18 @@ function bindEvents(root) {
     btn.addEventListener('click', () => {
       appContext.moreSheetOpen = false;
       const id = btn.getAttribute('data-id');
-      const vpa = appContext.state.settings.vpa || '';
-      if (isValidVpa(vpa)) {
+      const col = (appContext.state.collections || []).find((c) => c.id === id);
+      const isInr = !col || normalizeCurrency(col.currency) === 'INR';
+      if (isInr) {
+        const vpa = appContext.state.settings.vpa || '';
+        if (isValidVpa(vpa)) {
+          appContext.qrPosterOpen = true;
+          appContext.qrPosterNotice = '';
+          renderApp();
+        } else {
+          navigate(`#share/${id}`);
+        }
+      } else if (resolvedPaymentDetails(col)) {
         appContext.qrPosterOpen = true;
         appContext.qrPosterNotice = '';
         renderApp();
@@ -2550,6 +2754,7 @@ function bindEvents(root) {
       nextDraft.type = col.type || 'gift';
       nextDraft.title = col.title || '';
       nextDraft.titleCustomized = true;
+      nextDraft.currency = normalizeCurrency(col.currency);
       nextDraft.amountMode = col.amountMode === 'total' ? 'total' : 'perPerson';
       const basePaise = nextDraft.amountMode === 'total' ? col.totalTargetPaise : col.amountPerPersonPaise;
       nextDraft.amountStr = String(Math.max(1, Math.round((basePaise || 50000) / 100)));
@@ -2848,6 +3053,130 @@ function bindEvents(root) {
       renderApp();
     });
   });
+  root.querySelectorAll('[data-action="open-expenses-sheet"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const colId = btn.getAttribute('data-id');
+      appContext.expensesSheet = {
+        collectionId: colId,
+        editingId: null,
+        title: '',
+        amountStr: '',
+        date: '',
+        note: '',
+        error: ''
+      };
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="close-expenses-sheet"]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      if (e.target !== el && !el.classList.contains('btn-secondary')) return;
+      appContext.expensesSheet = null;
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="open-edit-expense"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const colId = btn.getAttribute('data-id');
+      const expId = btn.getAttribute('data-expense-id');
+      const col = (appContext.state.collections || []).find((c) => c.id === colId);
+      const exp = col?.expenses?.find((e) => e.id === expId);
+      if (!col || !exp) return;
+      const amtRupees = Number.isInteger(exp.amountPaise / 100) ? String(exp.amountPaise / 100) : (exp.amountPaise / 100).toFixed(2);
+      appContext.expensesSheet = {
+        collectionId: colId,
+        editingId: exp.id,
+        title: exp.title || '',
+        amountStr: amtRupees,
+        date: exp.date || '',
+        note: exp.note || '',
+        error: ''
+      };
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="cancel-edit-expense"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!appContext.expensesSheet) return;
+      appContext.expensesSheet = {
+        ...appContext.expensesSheet,
+        editingId: null,
+        title: '',
+        amountStr: '',
+        date: '',
+        note: '',
+        error: ''
+      };
+      renderApp();
+    });
+  });
+
+  root.querySelectorAll('[data-action="delete-expense"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const colId = btn.getAttribute('data-id');
+      const expId = btn.getAttribute('data-expense-id');
+      appContext.state = removeExpense(appContext.state, colId, expId);
+      if (appContext.expensesSheet && appContext.expensesSheet.editingId === expId) {
+        appContext.expensesSheet = { ...appContext.expensesSheet, editingId: null, title: '', amountStr: '', date: '', note: '', error: '' };
+      }
+      renderApp();
+    });
+  });
+
+  const expForm = root.querySelector('#expense-form');
+  if (expForm) {
+    const tEl = root.querySelector('#expense-title-input');
+    const aEl = root.querySelector('#expense-amount-input');
+    const dEl = root.querySelector('#expense-date-input');
+    const nEl = root.querySelector('#expense-note-input');
+    if (tEl) tEl.addEventListener('input', (e) => { if (appContext.expensesSheet) appContext.expensesSheet.title = e.target.value; });
+    if (aEl) aEl.addEventListener('input', (e) => { if (appContext.expensesSheet) { appContext.expensesSheet.amountStr = e.target.value; appContext.expensesSheet.error = ''; } });
+    if (dEl) dEl.addEventListener('input', (e) => { if (appContext.expensesSheet) appContext.expensesSheet.date = e.target.value; });
+    if (nEl) nEl.addEventListener('input', (e) => { if (appContext.expensesSheet) appContext.expensesSheet.note = e.target.value; });
+    expForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const es = appContext.expensesSheet;
+      if (!es || !es.title.trim()) return;
+      const parsed = parseMarkPaidRupees(es.amountStr);
+      if (!parsed.ok) {
+        appContext.expensesSheet = { ...es, error: t(getLang(), 'expenseAmountError') };
+        renderApp();
+        return;
+      }
+      if (es.editingId) {
+        appContext.state = editExpense(appContext.state, {
+          collectionId: es.collectionId,
+          expenseId: es.editingId,
+          title: es.title.trim(),
+          amountPaise: parsed.paise,
+          date: es.date.trim(),
+          note: es.note.trim()
+        });
+      } else {
+        appContext.state = addExpense(appContext.state, {
+          collectionId: es.collectionId,
+          title: es.title.trim(),
+          amountPaise: parsed.paise,
+          date: es.date.trim(),
+          note: es.note.trim()
+        });
+      }
+      appContext.expensesSheet = {
+        collectionId: es.collectionId,
+        editingId: null,
+        title: '',
+        amountStr: '',
+        date: '',
+        note: '',
+        error: ''
+      };
+      renderApp();
+    });
+  }
+
   root.querySelectorAll('[data-action="open-edit-collection"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       appContext.moreSheetOpen = false;
@@ -2859,6 +3188,8 @@ function bindEvents(root) {
         title: col.title || '',
         type: col.type || 'gift',
         deadline: col.deadline || '',
+        currency: normalizeCurrency(col.currency),
+        paymentDetails: col.paymentDetails || '',
         amountMode: col.amountMode === 'total' ? 'total' : 'perPerson',
         amountStr: String(Math.max(1, Math.round((basePaise || 100) / 100)))
       };
@@ -2894,9 +3225,13 @@ function bindEvents(root) {
   if (editColForm) {
     const titleEl = root.querySelector('#edit-col-title');
     const deadlineEl = root.querySelector('#edit-col-deadline');
+    const currEl = root.querySelector('#edit-col-currency');
+    const payEl = root.querySelector('#edit-col-payment-details');
     const amtEl = root.querySelector('#edit-col-amount');
     if (titleEl) titleEl.addEventListener('input', (e) => { if (appContext.editCollectionSheet) appContext.editCollectionSheet.title = e.target.value; });
     if (deadlineEl) deadlineEl.addEventListener('input', (e) => { if (appContext.editCollectionSheet) appContext.editCollectionSheet.deadline = e.target.value; });
+    if (currEl) currEl.addEventListener('change', (e) => { if (appContext.editCollectionSheet) { appContext.editCollectionSheet.currency = normalizeCurrency(e.target.value); renderApp(); } });
+    if (payEl) payEl.addEventListener('input', (e) => { if (appContext.editCollectionSheet) appContext.editCollectionSheet.paymentDetails = e.target.value; });
     if (amtEl) amtEl.addEventListener('input', (e) => { if (appContext.editCollectionSheet) appContext.editCollectionSheet.amountStr = e.target.value; });
     editColForm.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -2910,6 +3245,12 @@ function bindEvents(root) {
         type: ec.type,
         deadline: ec.deadline
       };
+      if (!collectionHasActivity(col) && ec.currency) {
+        payload.currency = ec.currency;
+      }
+      if ((ec.currency || normalizeCurrency(col.currency)) !== 'INR' && ec.paymentDetails !== undefined) {
+        payload.paymentDetails = ec.paymentDetails;
+      }
       if (!collectionHasPayments(col)) {
         const num = Number(String(ec.amountStr || '').trim());
         if (Number.isFinite(num) && num > 0) {
@@ -3006,7 +3347,7 @@ function bindEvents(root) {
           collectionId: colId,
           personId,
           name: person.name,
-          amountStr: inr(paidPaise)
+          amountStr: money(paidPaise, col.currency)
         };
       } else {
         appContext.confirm = {
@@ -3282,6 +3623,14 @@ function bindEvents(root) {
     });
   });
 
+  const wizardCurrSelect = root.querySelector('#wizard-currency-select');
+  if (wizardCurrSelect) {
+    wizardCurrSelect.addEventListener('change', (e) => {
+      appContext.wizard.currency = normalizeCurrency(e.target.value);
+      renderApp();
+    });
+  }
+
   root.querySelectorAll('[data-action="set-amount-mode"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       appContext.wizard.amountMode = btn.getAttribute('data-mode');
@@ -3415,6 +3764,7 @@ function bindEvents(root) {
         id: newId,
         type: w.type,
         title: w.title.trim() || t(getLang(), `preset_${w.type}`),
+        currency: normalizeCurrency(w.currency),
         amountMode: w.amountMode,
         amountPerPersonPaise,
         totalTargetPaise,
@@ -3489,7 +3839,8 @@ function bindEvents(root) {
       appContext.justPaidPersonId = personId;
       triggerUndoToast(person.name, resultStatus, collectionId, personId, {
         paidPaise: totalPaidPaise,
-        duePaise: defaultSharePaise
+        duePaise: defaultSharePaise,
+        currency: normalizeCurrency(col.currency)
       });
       renderApp();
     });
@@ -3593,15 +3944,19 @@ function bindEvents(root) {
       const canvas = document.createElement('canvas');
       const data = qrPosterDataFor(col);
       await fontsReady();
-      drawQrPosterToCanvas(canvas, data);
+      if (data.isInr) {
+        drawQrPosterToCanvas(canvas, data);
+      } else {
+        drawPaymentPosterToCanvas(canvas, data);
+      }
       try {
         const blob = await canvasToPngBlob(canvas);
-        const slug = (col.title || 'chanda').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'upi-qr';
+        const slug = (col.title || 'chanda').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'payment';
         const res = await shareOrDownloadBlob({
           blob,
-          filename: `chanda-qr-${slug}.png`,
+          filename: data.isInr ? `chanda-qr-${slug}.png` : `chanda-pay-${slug}.png`,
           title: col.title,
-          text: `${col.title} — UPI: ${data.vpa}\n${APP_LINK}`
+          text: data.isInr ? `${col.title} — UPI: ${data.vpa}\n${APP_LINK}` : `${col.title} — ${data.paymentDetails}\n${APP_LINK}`
         });
         trackPulseEvent(PULSE_EVENTS.WA_SENT);
         if (res.method === 'download') {
@@ -3622,11 +3977,33 @@ function bindEvents(root) {
     });
   }
 
+  const sharePayDetailsInput = root.querySelector('#share-payment-details-input');
+  if (sharePayDetailsInput) {
+    sharePayDetailsInput.addEventListener('change', (e) => {
+      const colId = sharePayDetailsInput.getAttribute('data-id');
+      if (!colId) return;
+      appContext.state = editCollection(appContext.state, {
+        collectionId: colId,
+        paymentDetails: e.target.value
+      });
+      renderApp();
+    });
+  }
+
   root.querySelectorAll('[data-action="copy-vpa"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const vpa = (appContext.state.settings.vpa || '').trim();
       if (!vpa) return;
       copyText(vpa, 'vpa');
+    });
+  });
+
+  root.querySelectorAll('[data-action="copy-payment-details"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const col = (appContext.state.collections || []).find((c) => c.id === btn.getAttribute('data-id'));
+      const text = resolvedPaymentDetails(col);
+      if (!text) return;
+      copyText(text, 'paymentDetails');
     });
   });
 
@@ -3639,7 +4016,8 @@ function bindEvents(root) {
       const summary = buildSummaryText({
         collection: col,
         lang: getLang(),
-        vpa: appContext.state.settings.vpa || ''
+        vpa: normalizeCurrency(col.currency) === 'INR' ? appContext.state.settings.vpa || '' : '',
+        paymentDetails: resolvedPaymentDetails(col)
       });
       copyText(summary, 'summary');
     });
@@ -3662,7 +4040,8 @@ function bindEvents(root) {
         person,
         personIndex: idxInCol,
         lang: getLang(),
-        vpa: appContext.state.settings.vpa || '',
+        vpa: normalizeCurrency(col.currency) === 'INR' ? appContext.state.settings.vpa || '' : '',
+        paymentDetails: resolvedPaymentDetails(col),
         customTemplate: appContext.state.settings.isPro
           ? appContext.state.settings.customNudgeTemplate
           : ''
@@ -3702,7 +4081,8 @@ function bindEvents(root) {
       const summary = buildSummaryText({
         collection: col,
         lang: getLang(),
-        vpa: appContext.state.settings.vpa || ''
+        vpa: normalizeCurrency(col.currency) === 'INR' ? appContext.state.settings.vpa || '' : '',
+        paymentDetails: resolvedPaymentDetails(col)
       });
       window.open(waLink('', summary), '_blank', 'noopener,noreferrer');
       trackPulseEvent(PULSE_EVENTS.WA_SENT);
@@ -3736,15 +4116,17 @@ function bindEvents(root) {
       const lang = getLang();
       const payeeEl = root.querySelector('#settings-payee-input');
       const vpaEl = root.querySelector('#settings-vpa-input');
+      const payDetailsEl = root.querySelector('#settings-payment-details-input');
       const payeeName = payeeEl ? payeeEl.value.trim() : '';
       const vpa = vpaEl ? vpaEl.value.trim() : '';
+      const paymentDetails = payDetailsEl ? normalizePaymentDetails(payDetailsEl.value) : appContext.state.settings.paymentDetails || '';
 
       if (vpa && !isValidVpa(vpa)) {
         appContext.settingsNotice = t(lang, 'vpaInvalid');
         renderApp();
         return;
       }
-      appContext.state = updateSettings(appContext.state, { payeeName, vpa });
+      appContext.state = updateSettings(appContext.state, { payeeName, vpa, paymentDetails });
       appContext.settingsNotice = `${t(lang, 'save')} ✓`;
       renderApp();
     });

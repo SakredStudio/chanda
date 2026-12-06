@@ -248,11 +248,11 @@ test('store: exportCollectionsCsv includes UTF-8 BOM, DueINR & PaidINR columns, 
   const csv = exportCollectionsCsv([col]);
   assert.ok(csv.startsWith('\uFEFF'), 'CSV must start with UTF-8 BOM for Excel Hindi support');
   const lines = csv.slice(1).split('\n');
-  assert.equal(lines[0], 'Collection,Person,Phone,DueINR,PaidINR,Status,Method,PaidAt,Note');
-  assert.ok(lines[1].includes('"दिवाली पूजा","प्रिया शर्मा","919876543210","501","501","paid","online"'));
+  assert.equal(lines[0], 'Collection,Person,Phone,Currency,Due,Paid,Status,Method,PaidAt,Note');
+  assert.ok(lines[1].includes('"दिवाली पूजा","प्रिया शर्मा","919876543210","INR","501","501","paid","online"'));
   assert.ok(lines[1].endsWith('"Flat 402"'));
-  assert.ok(lines[2].includes('"Amit","","501","0","pending"'));
-  assert.ok(lines[3].includes('"Ramesh","","501","201","partial","cash"'));
+  assert.ok(lines[2].includes('"Amit","","INR","501","0","pending"'));
+  assert.ok(lines[3].includes('"Ramesh","","INR","501","201","partial","cash"'));
 });
 
 test('store: duplicateGroupForNewCollection copies members as fresh pending entries', () => {
@@ -398,7 +398,7 @@ test('store: CSV export neutralises cells a spreadsheet would run as a formula',
     }
   ]);
   const lines = csv.split('\n');
-  assert.ok(lines[1].startsWith('"\'=HYPERLINK(""http://x"")","\'+SUM(A1)","\'-1","100","0"'));
+  assert.ok(lines[1].startsWith('"\'=HYPERLINK(""http://x"")","\'+SUM(A1)","\'-1","INR","100","0"'));
   assert.ok(lines[2].includes('"\'@cmd"'));
 });
 

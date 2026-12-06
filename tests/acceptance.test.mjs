@@ -265,3 +265,9 @@ test('acceptance: S8 undo toast stacks full-width name above compact actions at 
   assert.ok(appJs.includes('receiptShortBtn'), 'renderUndoToast must use short receipt button label');
   assert.ok(html.includes('.undo-toast-stacked'), 'index.html must style .undo-toast-stacked');
 });
+
+test('acceptance: R2.3 gates UPI QR and UPI ID strictly to INR collections', () => {
+  const appJs = fs.readFileSync(path.join(appDir, 'app.js'), 'utf8');
+  assert.ok(appJs.includes('drawPaymentPosterToCanvas'), 'app.js must support text-only payment poster for non-INR collections');
+  assert.ok(appJs.includes("normalizeCurrency(col.currency) === 'INR'"), 'app.js must explicitly gate UPI/QR to INR collections');
+});

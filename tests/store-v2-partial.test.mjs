@@ -64,8 +64,8 @@ test('store v2 migration: preserves legacy v1 status="paid" with paidPaise < amo
   };
 
   const migrated = migrate(legacyV1);
-  assert.equal(CURRENT_SCHEMA_VERSION, 2);
-  assert.equal(migrated.schemaVersion, 2);
+  assert.ok(CURRENT_SCHEMA_VERSION >= 2);
+  assert.equal(migrated.schemaVersion, CURRENT_SCHEMA_VERSION);
   // Must stay 'paid' — never rewrite legacy history
   assert.equal(migrated.collections[0].people[0].status, 'paid');
   assert.equal(migrated.collections[0].people[0].paidPaise, 20000);
@@ -157,7 +157,7 @@ test('part payments: receiving less than due marks status="partial", paying rest
   assert.equal(stats.payments, 1);
 
   const csv = exportCollectionsCsv([col]);
-  assert.ok(csv.includes('"Priya Sharma","919876543210","500","200","partial","cash"'));
+  assert.ok(csv.includes('"Priya Sharma","919876543210","INR","500","200","partial","cash"'));
 
   // Pay remaining ₹300 (total ₹500) -> becomes 'paid'
   state = setPersonPaymentStatus(

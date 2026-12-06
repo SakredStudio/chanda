@@ -175,3 +175,44 @@ test('paste-list: S5 handles phone-first lines (5+ digits) and strips WhatsApp e
   assert.equal(rows[4].name, 'Vikram');
   assert.equal(rows[4].phone, '919811122336');
 });
+
+test('paste-list: Round 2 handles comma-separated fields and WhatsApp sender fallback when message is number-only', () => {
+  const input = [
+    'Anita, 9811122335, 1,000',
+    'Ravi, 500',
+    'Deepa, 9811122336',
+    '[06/12, 9:14 pm] Amit: 500',
+    '[06/12, 9:14 pm] Neha Sharma: 1,500',
+    '06/12/2026, 9:14 pm - Suresh: ₹750',
+    '[06/12, 9:14 pm] Amit: 1. Priya Sharma 9876543210 ₹500'
+  ].join('\n');
+
+  const rows = parsePeopleList(input);
+  assert.equal(rows.length, 7);
+
+  assert.equal(rows[0].name, 'Anita');
+  assert.equal(rows[0].phone, '919811122335');
+  assert.equal(rows[0].amountPaise, 100000);
+
+  assert.equal(rows[1].name, 'Ravi');
+  assert.equal(rows[1].phone, '');
+  assert.equal(rows[1].amountPaise, 50000);
+
+  assert.equal(rows[2].name, 'Deepa');
+  assert.equal(rows[2].phone, '919811122336');
+  assert.equal(rows[2].amountPaise, undefined);
+
+  assert.equal(rows[3].name, 'Amit');
+  assert.equal(rows[3].amountPaise, 50000);
+
+  assert.equal(rows[4].name, 'Neha Sharma');
+  assert.equal(rows[4].amountPaise, 150000);
+
+  assert.equal(rows[5].name, 'Suresh');
+  assert.equal(rows[5].amountPaise, 75000);
+
+  // When WA message already contains a name, use message name instead of sender
+  assert.equal(rows[6].name, 'Priya Sharma');
+  assert.equal(rows[6].phone, '919876543210');
+  assert.equal(rows[6].amountPaise, 50000);
+});

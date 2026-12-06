@@ -186,3 +186,73 @@ test('hisaab-report: renderHisaabPrintFragment returns same-page printable body 
   assert.ok(frag.includes('Flat 402'));
   assert.ok(frag.includes('Sunita Rao'));
 });
+
+test('hisaab-report: R2.1 includes expenses rows, spent and balance in model, print HTML, and PNG canvas', () => {
+  const colWithExp = {
+    ...sampleCol,
+    expenses: [
+      { id: 'e1', title: 'Flowers', amountPaise: 30000, date: '2026-10-22', note: 'Market' },
+      { id: 'e2', title: 'Prasad', amountPaise: 40000, date: '2026-10-23' }
+    ]
+  };
+  const m = buildHisaabModel(colWithExp, { organizerName: 'Rahul Sharma', tr: tr('en') });
+  assert.equal(m.spentPaise, 70000);
+  assert.equal(m.balancePaise, 90100);
+  assert.equal(m.spentStr, '₹700');
+  assert.equal(m.balanceStr, '₹901');
+  assert.equal(m.expenseRows.length, 2);
+  assert.equal(m.expenseRows[0].title, 'Flowers');
+
+  const frag = renderHisaabPrintFragment(m);
+  assert.ok(frag.includes('Flowers'));
+  assert.ok(frag.includes('₹700'));
+  assert.ok(frag.includes('₹901'));
+
+  const texts = [];
+  const ctx = new Proxy({ fillText: (s) => texts.push(String(s)), measureText: (s) => ({ width: String(s).length * 20 }) }, { get: (o, k) => (k in o ? o[k] : () => {}), set: () => true });
+  drawHisaabPngToCanvas({ getContext: () => ctx }, m);
+  assert.ok(texts.some((s) => s.includes('Flowers')));
+  assert.ok(texts.some((s) => s.includes('₹700')));
+  assert.ok(texts.some((s) => s.includes('₹901')));
+});
+
+test('hisaab-report R2.2: USD collection formats all totals, rows, expenses, and shareText in $ with zero ₹', () => {
+  const usdCol = {
+    id: 'col_usd',
+    title: 'NYC Farewell',
+    currency: 'USD',
+    amountMode: 'perPerson',
+    amountPerPersonPaise: 5000,
+    people: [
+      { id: 'p1', name: 'Alice', status: 'paid', method: 'online', paidAt: '2026-12-01T10:00:00Z' },
+      { id: 'p2', name: 'Bob', status: 'pending' }
+    ],
+    expenses: [{ id: 'e1', title: 'Card', amountPaise: 1500 }]
+  };
+  const m = buildHisaabModel(usdCol, { organizerName: 'Sam', tr: tr('en') });
+  assert.equal(m.currency, 'USD');
+  assert.equal(m.collectedStr, '$50');
+  assert.equal(m.spentStr, '$15');
+  assert.equal(m.balanceStr, '$35');
+  assert.ok(!m.shareText.includes('₹'));
+  const frag = renderHisaabPrintFragment(m);
+  assert.ok(frag.includes('$50') && frag.includes('$15') && frag.includes('$35'));
+  assert.ok(!frag.includes('₹'));
+});
+
+test('hisaab-report R2.3: non-INR Hisaab print shows paymentDetails and never shows UPI', () => {
+  const usdCol = {
+    id: 'col_usd2',
+    title: 'NYC Farewell',
+    currency: 'USD',
+    paymentDetails: 'Zelle: sam@example.com',
+    amountMode: 'perPerson',
+    amountPerPersonPaise: 5000,
+    people: [{ id: 'p1', name: 'Alice', status: 'paid', method: 'online', paidAt: '2026-12-01T10:00:00Z' }]
+  };
+  const m = buildHisaabModel(usdCol, { organizerName: 'Sam', vpa: 'rahul@okaxis', tr: tr('en') });
+  const frag = renderHisaabPrintFragment(m);
+  assert.ok(frag.includes('Zelle: sam@example.com'));
+  assert.ok(!frag.includes('UPI:'));
+  assert.ok(!frag.includes('rahul@okaxis'));
+});

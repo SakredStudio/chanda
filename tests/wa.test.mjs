@@ -78,3 +78,54 @@ test('wa: APP_LINK points directly to Google Play Store listing', () => {
   assert.equal(APP_LINK, 'https://play.google.com/store/apps/details?id=com.sakredstudio.chanda');
   assert.ok(SHARE_LINE.includes('play.google.com/store/apps/details?id=com.sakredstudio.chanda'));
 });
+
+test('wa R2.2: non-INR collection formats reminder and summary text in collection currency with zero ₹', () => {
+  const usdCol = {
+    id: 'c_usd',
+    type: 'trip',
+    title: 'Tahoe Cabin',
+    currency: 'USD',
+    amountMode: 'perPerson',
+    amountPerPersonPaise: 5000, // $50
+    people: [
+      { id: 'p1', name: 'Sam', status: 'paid' },
+      { id: 'p2', name: 'Mia', status: 'partial', paidPaise: 2000 }
+    ]
+  };
+  const msg = buildNudgeMessage({ collection: usdCol, person: usdCol.people[1], personIndex: 1, lang: 'en', vpa: '' });
+  assert.ok(msg.includes('$30'), `Expected $30 remaining in nudge, got: ${msg}`);
+  assert.ok(msg.includes('$70'), `Expected $70 collected in nudge, got: ${msg}`);
+  assert.ok(!msg.includes('₹'), 'USD nudge must not contain ₹');
+
+  const summary = buildSummaryText({ collection: usdCol, lang: 'en', vpa: '' });
+  assert.ok(summary.includes('$70 / $100'));
+  assert.ok(summary.includes('$20 / $50'));
+  assert.ok(!summary.includes('₹'), 'USD summary must not contain ₹');
+});
+
+test('wa R2.3: non-INR collection uses paymentDetails and never emits UPI or VPA even if vpa is passed', () => {
+  const cadCol = {
+    id: 'c_cad',
+    type: 'trip',
+    title: 'Niagara Trip',
+    currency: 'CAD',
+    paymentDetails: 'Interac e-Transfer: rahul@example.com',
+    amountMode: 'perPerson',
+    amountPerPersonPaise: 4000,
+    people: [{ id: 'p1', name: 'Sam', status: 'pending' }]
+  };
+  const nudge = buildNudgeMessage({
+    collection: cadCol,
+    person: cadCol.people[0],
+    lang: 'en',
+    vpa: 'rahul@okaxis'
+  });
+  assert.ok(nudge.includes('Interac e-Transfer: rahul@example.com'));
+  assert.ok(!nudge.includes('UPI:'), 'non-INR nudge must never include UPI:');
+  assert.ok(!nudge.includes('rahul@okaxis'), 'non-INR nudge must never include INR VPA');
+
+  const summary = buildSummaryText({ collection: cadCol, lang: 'en', vpa: 'rahul@okaxis' });
+  assert.ok(summary.includes('Interac e-Transfer: rahul@example.com'));
+  assert.ok(!summary.includes('UPI:'));
+  assert.ok(!summary.includes('rahul@okaxis'));
+});
