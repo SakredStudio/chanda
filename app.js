@@ -15,7 +15,7 @@ import {
   duplicateGroupForNewCollection,
   wipeAllData,
   canCreateCollection,
-  getActiveCollectionsCount,
+  getCountedCollectionsCount,
   FREE_COLLECTION_LIMIT,
   setPersonPaymentStatus,
   undoLastAction,
@@ -1040,7 +1040,7 @@ function renderCollectionCard(col, lang) {
         <div class="flex-1-min">
           <div class="card-title-row">${escapeHtml(col.title)}</div>
           <div class="card-meta-row">
-            ${t(lang, 'peopleCount', { count: tally.totalCount })}${col.deadline ? ` · <span class="card-deadline-inline">${icon('calendar', { size: 13 })}${escapeHtml(col.deadline)}</span>` : ''}
+            ${tally.totalCount === 1 ? t(lang, 'peopleCountOne') : t(lang, 'peopleCount', { count: tally.totalCount })}${col.deadline ? ` · <span class="card-deadline-inline">${icon('calendar', { size: 13 })}${escapeHtml(col.deadline)}</span>` : ''}
           </div>
         </div>
         <div class="collection-pct-chip">${tally.percent}%</div>
@@ -1158,7 +1158,7 @@ function renderProModal(lang) {
 /** Free users see where they stand before they reach the limit (samples never count). */
 function renderFreeCount(lang) {
   if (appContext.state.settings.isPro) return '';
-  const used = getActiveCollectionsCount(appContext.state);
+  const used = getCountedCollectionsCount(appContext.state);
   if (used < FREE_COLLECTION_LIMIT - 1) return '';
   return `<p data-free-count style="margin:14px 4px 0; font-size:13px; font-weight:700; color:var(--ink-muted); text-align:center;">${t(lang, 'freeCount', { used: Math.min(used, FREE_COLLECTION_LIMIT), limit: FREE_COLLECTION_LIMIT })}</p>`;
 }
@@ -1172,7 +1172,7 @@ function renderHomeScreen() {
     <main class="screen" data-screen="home">
       <header class="header-row">
         <div class="header-left">
-          <h1 class="screen-title">${t(lang, 'homeTitle')}</h1>
+          <h1 class="screen-title home-title">${t(lang, 'homeTitle')}</h1>
         </div>
         <div class="header-right">
           ${renderLanguageToggle()}
@@ -1224,7 +1224,7 @@ function renderHomeScreen() {
           : ''
       }
 
-      <div class="bottom-bar">
+      <div class="bottom-bar sticky-bottom-bar">
         <button type="button" class="btn-primary" data-action="start-new-collection">
           ${icon('plus', { size: 22 })}
           <span>${t(lang, 'newCollection')}</span>

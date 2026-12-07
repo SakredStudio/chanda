@@ -136,10 +136,15 @@ test('store: enforces 2 active collection limit on free tier and allows unlimite
     (err) => err.code === 'PRO_LIMIT_REACHED'
   );
 
-  // Archiving one frees a slot on free tier
+  // Archiving does NOT free a slot (archived collections count since 2026-12-06); it can still be brought back
   state = setCollectionStatus(state, 'c1', 'archived', storage);
-  assert.equal(canCreateCollection(state), true);
+  assert.equal(canCreateCollection(state), false);
+  assert.throws(
+    () => addCollection(state, { id: 'c3', title: 'Three', amountPerPersonPaise: 10000, people: [] }, storage),
+    (err) => err.code === 'PRO_LIMIT_REACHED'
+  );
   state = setCollectionStatus(state, 'c1', 'active', storage);
+  assert.equal(state.collections.find((c) => c.id === 'c1').status, 'active');
   assert.equal(canCreateCollection(state), false);
 
   // Enabling isPro allows unlimited collections
@@ -374,19 +379,20 @@ test('store: people marked paid before the paid lock existed keep their amount w
   assert.deepEqual(migrate(state), state); // running the upgrade again changes nothing
 });
 
-test('store: bringing a collection back from the archive uses a free slot (no way round the limit)', () => {
+test('store: with archived collections NOT counted (old mode), bringing one back uses a free slot', () => {
+  const old = { countArchived: false };
   const storage = createMockStorage();
   let state = createInitialState();
   for (let i = 1; i <= FREE_COLLECTION_LIMIT; i += 1) {
     state = addCollection(state, { id: `c${i}`, title: `C${i}`, amountPerPersonPaise: 10000, people: [] }, storage);
   }
   state = setCollectionStatus(state, 'c1', 'archived', storage);
-  state = addCollection(state, { id: 'cx', title: 'CX', amountPerPersonPaise: 10000, people: [] }, storage);
-  assert.throws(() => setCollectionStatus(state, 'c1', 'active', storage), (err) => err.code === 'PRO_LIMIT_REACHED');
+  state = addCollection(state, { id: 'cx', title: 'CX', amountPerPersonPaise: 10000, people: [] }, storage, old);
+  assert.throws(() => setCollectionStatus(state, 'c1', 'active', storage, old), (err) => err.code === 'PRO_LIMIT_REACHED');
   assert.equal(state.collections.find((c) => c.id === 'c1').status, 'archived'); // still there, still readable
 
   const pro = updateSettings(state, { isPro: true }, storage);
-  assert.equal(setCollectionStatus(pro, 'c1', 'active', storage).collections.find((c) => c.id === 'c1').status, 'active');
+  assert.equal(setCollectionStatus(pro, 'c1', 'active', storage, old).collections.find((c) => c.id === 'c1').status, 'active');
 });
 
 test('store: CSV export neutralises cells a spreadsheet would run as a formula', () => {

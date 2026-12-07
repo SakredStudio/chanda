@@ -2,7 +2,7 @@
 
 // Cache-first shell: installed phones only pick up a new release when this name changes.
 // BUMP THIS ON EVERY DEPLOY (v4 = 2026-10-24 delete/add people/wipe/dark theme).
-const CACHE_NAME = 'chanda-shell-v17'; // v17 = 2026-12-06 Round 3 (decimal keypad, matched currency symbols, sticky create/save, SVG line icons, emerald summary card, two-line rows, Pro thumbnails, desktop layout)
+const CACHE_NAME = 'chanda-shell-v18'; // v18 = 2026-12-06 archived collections count in the free limit, 1 person, Home title wraps, New Collection stays in view
 // (v10 = 2026-11-26 progress picture, feedback + what's new, organiser reminder)
 // (v9 = 2026-11-25 rating card (lib/nudges.js), share tags)
 

@@ -238,8 +238,8 @@ test('store R2.3: paymentDetails persists on collection and settings, stays edit
   assert.equal(restored.settings.paymentDetails, '');
 });
 
-test('store R2.4: FREE_COUNTS_ARCHIVED defaults to false and both false/true modes obey free limit rules', () => {
-  assert.equal(FREE_COUNTS_ARCHIVED, false);
+test('store R2.4: FREE_COUNTS_ARCHIVED defaults to true and both false/true modes obey free limit rules', () => {
+  assert.equal(FREE_COUNTS_ARCHIVED, true);
   assert.equal(FREE_COLLECTION_LIMIT, 2);
 
   const st = mem();
