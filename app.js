@@ -77,6 +77,9 @@ import {
   isPlayBillingAvailable,
   getProPrice,
   hasProPurchase,
+  proOwnership,
+  proRevokeStep,
+  PRO_MISSING_KEY,
   buyPro,
   hasPlayBridge,
   acknowledgeOwned,
@@ -4224,7 +4227,7 @@ function bindEvents(root) {
       try {
         const text = await file.text();
         if (window.confirm(t(lang, 'importConfirm'))) {
-          appContext.state = importBackupJson(text);
+          appContext.state = importBackupJson(text, undefined, { isPro: appContext.state.settings.isPro });
           appContext.settingsNotice = t(lang, 'importSuccess');
           renderApp();
         }
@@ -4355,10 +4358,28 @@ async function initBilling() {
     if (await hasPlayBridge()) appContext.inPlayApp = true;
     appContext.billingAvailable = await isPlayBillingAvailable();
     if (!appContext.inPlayApp) return;
-    const [price, owned] = await Promise.all([appContext.billingAvailable ? getProPrice() : null, hasProPurchase()]);
+    const [price, ownership] = await Promise.all([appContext.billingAvailable ? getProPrice() : null, proOwnership()]);
+    const owned = ownership === 'owned';
     appContext.proPrice = price;
     if (owned && !appContext.state.settings.isPro) {
       appContext.state = updateSettings(appContext.state, { isPro: true });
+    }
+    // Refunded or never bought: switch Pro off, but only after Play has clearly said "no purchase" on
+    // several different days, and only while Play is answering properly (the product lookup worked).
+    if (owned || appContext.billingAvailable) {
+      try {
+        let rec = null;
+        try { rec = JSON.parse(localStorage.getItem(PRO_MISSING_KEY) || 'null'); } catch { rec = null; }
+        const step = proRevokeStep(rec, ownership, new Date().toISOString().slice(0, 10));
+        if (step.record) localStorage.setItem(PRO_MISSING_KEY, JSON.stringify(step.record));
+        else localStorage.removeItem(PRO_MISSING_KEY);
+        if (step.revoke && appContext.state.settings.isPro) {
+          appContext.state = updateSettings(appContext.state, { isPro: false });
+          localStorage.removeItem(PRO_MISSING_KEY);
+        }
+      } catch {
+        /* storage blocked: leave Pro as it is */
+      }
     }
     // Confirm any purchase Google has not heard back about (it refunds those after 3 days). Fire and forget.
     if (owned) acknowledgeOwned().catch(() => {});
