@@ -2,7 +2,7 @@
 
 // Cache-first shell: installed phones only pick up a new release when this name changes.
 // BUMP THIS ON EVERY DEPLOY (v4 = 2026-10-24 delete/add people/wipe/dark theme).
-const CACHE_NAME = 'chanda-shell-v16'; // v16 = 2026-12-06 Round 2 (R2.1 Kharcha expenses, R2.2 currency per collection, R2.3 non-INR payment details + text poster, R2.4 FREE_COUNTS_ARCHIVED switch, paste-list comma & WA sender)
+const CACHE_NAME = 'chanda-shell-v17'; // v17 = 2026-12-06 Round 3 (decimal keypad, matched currency symbols, sticky create/save, SVG line icons, emerald summary card, two-line rows, Pro thumbnails, desktop layout)
 // (v10 = 2026-11-26 progress picture, feedback + what's new, organiser reminder)
 // (v9 = 2026-11-25 rating card (lib/nudges.js), share tags)
 
@@ -23,6 +23,7 @@ const APP_SHELL_ASSETS = [
   './lib/kharcha.js',
   './lib/people-view.js',
   './lib/paste-list.js',
+  './lib/icons.js',
   './lib/upi.js',
   './lib/wa.js',
   './lib/billing.js',

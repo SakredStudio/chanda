@@ -6,6 +6,8 @@ import {
   currencySymbol,
   normalizeCurrency,
   SUPPORTED_CURRENCIES,
+  applyNumpadKey,
+  formatNumpadDisplay,
   rupeesToPaise,
   paiseToRupees,
   parseMarkPaidRupees,
@@ -74,4 +76,46 @@ test('format: R2.2 money() formats all 10 supported currencies from integer mino
     assert.ok(out.includes('123'), `Expected 123 in ${code} output: ${out}`);
     if (code !== 'INR') assert.ok(!out.includes('₹'), `${code} must never use ₹`);
   }
+
+  // R3.0b: money() uses the same symbol as the picker; AED stays AED 500
+  assert.equal(money(50000, 'SGD'), 'S$500');
+  assert.equal(money(2550, 'SGD'), 'S$25.50');
+  assert.equal(money(-1000, 'SGD'), '-S$10');
+  assert.equal(money(50000, 'PKR'), 'Rs 500');
+  assert.equal(money(2550, 'PKR'), 'Rs 25.50');
+  assert.equal(money(-1000, 'PKR'), '-Rs 10');
+  assert.equal(money(50000, 'BDT'), '৳500');
+  assert.equal(money(2550, 'BDT'), '৳25.50');
+  assert.equal(money(-1000, 'BDT'), '-৳10');
+  assert.equal(money(50000, 'NPR'), 'रू 500');
+  assert.equal(money(2550, 'NPR'), 'रू 25.50');
+  assert.equal(money(-1000, 'NPR'), '-रू 10');
+  assert.equal(money(50000, 'AED').replace(/\u00a0/g, ' '), 'AED 500');
+  assert.equal(money(-1000, 'AED').replace(/\u00a0/g, ' '), '-AED 10');
+});
+
+test('format: R3.0a applyNumpadKey & formatNumpadDisplay support decimals (max 2) without changing INR whole amounts', () => {
+  let s = '0';
+  for (const k of ['2', '5', '.', '5', '0']) s = applyNumpadKey(s, k);
+  assert.equal(s, '25.50');
+  assert.equal(formatNumpadDisplay(s, 'CAD'), 'CA$25.50');
+
+  // Max 2 decimal places & ignore second dot
+  assert.equal(applyNumpadKey('25.50', '9'), '25.50');
+  assert.equal(applyNumpadKey('25.5', '.'), '25.5');
+  assert.equal(applyNumpadKey('25.', '.'), '25.');
+
+  // Intermediate decimal states render literally without stripping trailing dot/zero
+  assert.equal(formatNumpadDisplay('25.', 'CAD'), 'CA$25.');
+  assert.equal(formatNumpadDisplay('25.0', 'CAD'), 'CA$25.0');
+  assert.equal(formatNumpadDisplay('0.', 'USD'), '$0.');
+  assert.equal(formatNumpadDisplay('500', 'INR'), '₹500');
+
+  // Backspace and 00 behaviour
+  assert.equal(applyNumpadKey('25.', '⌫'), '25');
+  assert.equal(applyNumpadKey('2', '⌫'), '0');
+  assert.equal(applyNumpadKey('5', '00'), '500');
+  assert.equal(applyNumpadKey('25.', '00'), '25.00');
+  assert.equal(applyNumpadKey('25.5', '00'), '25.50');
+  assert.equal(applyNumpadKey('0', '.'), '0.');
 });

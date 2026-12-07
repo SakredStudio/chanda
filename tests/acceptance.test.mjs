@@ -271,3 +271,47 @@ test('acceptance: R2.3 gates UPI QR and UPI ID strictly to INR collections', () 
   assert.ok(appJs.includes('drawPaymentPosterToCanvas'), 'app.js must support text-only payment poster for non-INR collections');
   assert.ok(appJs.includes("normalizeCurrency(col.currency) === 'INR'"), 'app.js must explicitly gate UPI/QR to INR collections');
 });
+
+test('acceptance: R3 Detail uses compact emerald card and two-line tabular person rows with Cash/Online tags', () => {
+  const appJs = fs.readFileSync(path.join(appDir, 'app.js'), 'utf8');
+  const html = fs.readFileSync(path.join(appDir, 'index.html'), 'utf8');
+  const detailStart = appJs.indexOf('function renderDetailScreen(');
+  const detailEnd = appJs.indexOf('function renderQrPosterSheet(', detailStart);
+  const detailSrc = appJs.slice(detailStart, detailEnd);
+  const listStart = appJs.indexOf('function renderDetailPersonListHtml(');
+  const listEnd = appJs.indexOf('function renderMoreSheet(', listStart);
+  const listSrc = appJs.slice(listStart, listEnd);
+
+  assert.ok(detailSrc.includes('detail-summary-card'), 'Detail screen must use .detail-summary-card');
+  assert.ok(!detailSrc.includes('progress-ring'), 'Detail screen must replace the 200px progress-ring');
+  assert.ok(detailSrc.includes('data-testid="kharcha-strip"'), 'Detail screen must keep kharcha-strip');
+  assert.ok(listSrc.includes('person-row-line1') && listSrc.includes('person-row-line2'), 'Person rows must use two-line layout classes');
+  assert.ok(listSrc.includes('method-tag'), 'Person rows must render Cash/Online .method-tag');
+  assert.ok(html.includes('.detail-summary-card') && html.includes('tabular-nums'), 'index.html must style .detail-summary-card and tabular-nums');
+});
+
+test('acceptance: R3 Pro sheet displays live watermarked Hisaab and Receipt thumbnails above benefits', () => {
+  const appJs = fs.readFileSync(path.join(appDir, 'app.js'), 'utf8');
+  const proStart = appJs.indexOf('function renderProModal(');
+  const proEnd = appJs.indexOf('function renderFreeCount(', proStart);
+  const proSrc = appJs.slice(proStart, proEnd);
+
+  const stripIdx = proSrc.indexOf('pro-preview-strip');
+  const hisaabIdx = proSrc.indexOf('pro-thumb-hisaab');
+  const receiptIdx = proSrc.indexOf('pro-thumb-receipt');
+  const ulIdx = proSrc.indexOf('<ul');
+
+  assert.ok(stripIdx !== -1 && hisaabIdx !== -1 && receiptIdx !== -1, 'Pro sheet must render thumbnail strip and both canvases');
+  assert.ok(stripIdx < ulIdx, 'Thumbnails must appear above the benefits list');
+  assert.ok(appJs.includes('paintProModalThumbs'), 'app.js must paint live thumbnails into Pro sheet canvases');
+});
+
+test('acceptance: R3 desktop layout fills wide screens (>= 840px) with multi-column Home/Detail/Share', () => {
+  const appJs = fs.readFileSync(path.join(appDir, 'app.js'), 'utf8');
+  const html = fs.readFileSync(path.join(appDir, 'index.html'), 'utf8');
+
+  assert.ok(html.includes('@media (min-width: 840px)'), 'index.html must include desktop responsive breakpoint');
+  assert.ok(html.includes('.detail-layout-grid') && html.includes('.share-layout-grid'), 'index.html must define desktop layout grid classes');
+  assert.ok(appJs.includes('detail-layout-grid') && appJs.includes('detail-left-col') && appJs.includes('detail-right-col'), 'renderDetailScreen must split into left summary and right list columns on desktop');
+  assert.ok(appJs.includes('share-layout-grid') && appJs.includes('share-left-col') && appJs.includes('share-right-col'), 'renderShareScreen must split into left preview/queue and right payment card columns on desktop');
+});

@@ -42,6 +42,8 @@ import {
   normalizeCurrency,
   SUPPORTED_CURRENCIES,
   DEFAULT_CURRENCY,
+  applyNumpadKey,
+  formatNumpadDisplay,
   rupeesToPaise,
   parseMarkPaidRupees,
   avatarColor,
@@ -63,6 +65,7 @@ import {
   COMMON_COUNTRY_CODES
 } from './lib/phone.js';
 import { parsePeopleList } from './lib/paste-list.js';
+import { icon } from './lib/icons.js';
 import {
   link as waLink,
   buildNudgeMessage,
@@ -217,9 +220,9 @@ function renderPlayBanner(lang) {
   if (appContext.inPlayApp || appContext.playBannerDismissed) return '';
   return `
     <div class="play-banner" role="region" aria-label="Google Play">
-      <span style="font-size:20px;">📲</span>
+      ${icon('smartphone', { size: 20 })}
       <a class="play-banner__link" href="${PLAY_LISTING_URL}" target="_blank" rel="noopener">${t(lang, 'playBannerText')}</a>
-      <button type="button" class="play-banner__dismiss" data-action="dismiss-play-banner" aria-label="${t(lang, 'closeSheet')}">✕</button>
+      <button type="button" class="play-banner__dismiss" data-action="dismiss-play-banner" aria-label="${t(lang, 'closeSheet')}">${icon('close', { size: 18 })}</button>
     </div>`;
 }
 
@@ -228,7 +231,7 @@ function renderRateCard(lang) {
   if (!rateNudgeDue(appContext.state, new Date(), { inPlayApp: appContext.inPlayApp })) return '';
   return `
     <div class="rate-card" role="note">
-      <div class="rate-card__title">⭐ ${t(lang, 'rateCardTitle')}</div>
+      <div class="rate-card__title" style="display:flex; align-items:center; gap:6px;">${icon('star', { size: 18 })}<span>${t(lang, 'rateCardTitle')}</span></div>
       <div class="rate-card__body">${t(lang, 'rateCardBody')}</div>
       <div class="rate-card__actions">
         <a class="rate-card__cta" data-action="rate-now" href="${PLAY_LISTING_URL}" target="_blank" rel="noopener">${t(lang, 'rateCardCta')}</a>
@@ -328,27 +331,27 @@ function renderHisaabSheet(col, lang) {
   const isPro = Boolean(appContext.state.settings.isPro);
   return `
     <div class="scrim" data-action="close-hisaab-sheet">
-      <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:92dvh; overflow-y:auto;">
+      <div class="bottom-sheet sheet-scroll-plain" onclick="event.stopPropagation()">
         <div class="sheet-handle"></div>
-        <div style="font-size:20px; font-weight:800; margin-bottom:10px;">📊 ${t(lang, 'hisaabSheetTitle')}</div>
-        <canvas id="hisaab-canvas" width="1080" height="1520" style="width:100%; max-width:340px; height:auto; display:block; margin:0 auto 12px; border-radius:16px; border:1px solid var(--card-border);" aria-label="${t(lang, 'hisaabSheetTitle')}"></canvas>
-        ${hs.notice ? `<div style="font-size:14px; color:var(--green-deep); font-weight:700; margin:6px 0;">${escapeHtml(hs.notice)}</div>` : ''}
+        <div class="sheet-title">${icon('chart', { size: 22 })}<span>${t(lang, 'hisaabSheetTitle')}</span></div>
+        <canvas id="hisaab-canvas" width="1080" height="1520" class="sheet-canvas-preview" aria-label="${t(lang, 'hisaabSheetTitle')}"></canvas>
+        ${hs.notice ? `<div class="sheet-notice">${escapeHtml(hs.notice)}</div>` : ''}
         ${
           isPro
             ? `
-          <button type="button" class="btn-wa" data-action="hisaab-share-png" data-id="${escapeHtml(col.id)}" style="margin-top:8px;">
+          <button type="button" class="btn-wa mt-8" data-action="hisaab-share-png" data-id="${escapeHtml(col.id)}">
             ${WHATSAPP_SVG}<span>${t(lang, 'hisaabSharePng')}</span>
           </button>
           ${
             typeof window !== 'undefined' && typeof window.print === 'function'
-              ? `<button type="button" class="btn-secondary" data-action="hisaab-print-pdf" data-id="${escapeHtml(col.id)}" style="margin-top:10px;">
-            <span>🖨️</span><span>${t(lang, 'hisaabPrintPdf')}</span>
+              ? `<button type="button" class="btn-secondary mt-10" data-action="hisaab-print-pdf" data-id="${escapeHtml(col.id)}">
+            ${icon('printer', { size: 20 })}<span>${t(lang, 'hisaabPrintPdf')}</span>
           </button>`
               : ''
           }`
             : renderBillingActionBlock(lang, { ctaKey: 'unlockCta', ctaPlainKey: 'unlockCtaPlain', showOneTimeLine: true })
         }
-        <button type="button" class="btn-secondary" data-action="close-hisaab-sheet" style="margin-top:10px;">${t(lang, 'closeSheet')}</button>
+        <button type="button" class="btn-secondary mt-10" data-action="close-hisaab-sheet">${t(lang, 'closeSheet')}</button>
       </div>
     </div>`;
 }
@@ -385,20 +388,20 @@ function renderReceiptSheet(col, lang) {
   const isPro = Boolean(appContext.state.settings.isPro);
   return `
     <div class="scrim" data-action="close-receipt-sheet">
-      <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:92dvh; overflow-y:auto;">
+      <div class="bottom-sheet sheet-scroll-plain" onclick="event.stopPropagation()">
         <div class="sheet-handle"></div>
-        <div style="font-size:20px; font-weight:800; margin-bottom:10px;">🧾 ${t(lang, 'receiptSheetTitle')}</div>
-        <canvas id="receipt-canvas" width="1080" height="1080" style="width:100%; max-width:340px; aspect-ratio:1/1; display:block; margin:0 auto 12px; border-radius:16px; border:1px solid var(--card-border);" aria-label="${t(lang, 'receiptSheetTitle')}"></canvas>
-        ${rs.notice ? `<div style="font-size:14px; color:var(--green-deep); font-weight:700; margin:6px 0;">${escapeHtml(rs.notice)}</div>` : ''}
+        <div class="sheet-title">${icon('receipt', { size: 22 })}<span>${t(lang, 'receiptSheetTitle')}</span></div>
+        <canvas id="receipt-canvas" width="1080" height="1080" class="sheet-canvas-preview square" aria-label="${t(lang, 'receiptSheetTitle')}"></canvas>
+        ${rs.notice ? `<div class="sheet-notice">${escapeHtml(rs.notice)}</div>` : ''}
         ${
           isPro
             ? `
-          <button type="button" class="btn-wa" data-action="receipt-share-wa" data-id="${escapeHtml(col.id)}" data-person-id="${escapeHtml(rs.personId)}" style="margin-top:8px;">
+          <button type="button" class="btn-wa mt-8" data-action="receipt-share-wa" data-id="${escapeHtml(col.id)}" data-person-id="${escapeHtml(rs.personId)}">
             ${WHATSAPP_SVG}<span>${t(lang, 'receiptShareWa')}</span>
           </button>`
             : renderBillingActionBlock(lang, { ctaKey: 'unlockCta', ctaPlainKey: 'unlockCtaPlain', showOneTimeLine: true })
         }
-        <button type="button" class="btn-secondary" data-action="close-receipt-sheet" style="margin-top:10px;">${t(lang, 'closeSheet')}</button>
+        <button type="button" class="btn-secondary mt-10" data-action="close-receipt-sheet">${t(lang, 'closeSheet')}</button>
       </div>
     </div>`;
 }
@@ -429,20 +432,20 @@ function renderShareCardSheet(col, lang) {
   if (!sc || sc.collectionId !== col.id) return '';
   return `
     <div class="scrim" data-action="close-share-card">
-      <div class="bottom-sheet" onclick="event.stopPropagation()">
+      <div class="bottom-sheet sheet-scroll-plain" onclick="event.stopPropagation()">
         <div class="sheet-handle"></div>
-        <div style="font-size:20px; font-weight:800; margin-bottom:10px;">${t(lang, 'shareCardSheetTitle')}</div>
-        <canvas id="share-card-canvas" width="1080" height="1080" style="width:100%; max-width:340px; aspect-ratio:1/1; display:block; margin:0 auto 12px; border-radius:16px; border:1px solid var(--card-border);" aria-label="${t(lang, 'shareCardSheetTitle')}"></canvas>
-        <p style="margin:0 0 10px; font-size:14px; color:var(--ink-soft); font-weight:600; line-height:1.45;">${t(lang, 'shareCardPrivacy')}</p>
+        <div class="sheet-title">${t(lang, 'shareCardSheetTitle')}</div>
+        <canvas id="share-card-canvas" width="1080" height="1080" class="sheet-canvas-preview square" aria-label="${t(lang, 'shareCardSheetTitle')}"></canvas>
+        <p class="settings-muted" style="margin-bottom:10px;">${t(lang, 'shareCardPrivacy')}</p>
         <label style="display:flex; align-items:center; gap:10px; min-height:44px; font-size:16px; font-weight:700;">
           <input type="checkbox" data-action="share-card-names" ${sc.includeNames ? 'checked' : ''} style="width:22px; height:22px;" />
           <span>${t(lang, 'shareCardIncludeNames')}</span>
         </label>
-        ${sc.notice ? `<div style="font-size:14px; color:var(--green-deep); font-weight:700; margin:6px 0;">${escapeHtml(sc.notice)}</div>` : ''}
-        <button type="button" class="btn-wa" data-action="share-card-send" data-id="${escapeHtml(col.id)}" style="margin-top:8px;">
+        ${sc.notice ? `<div class="sheet-notice">${escapeHtml(sc.notice)}</div>` : ''}
+        <button type="button" class="btn-wa mt-8" data-action="share-card-send" data-id="${escapeHtml(col.id)}">
           ${WHATSAPP_SVG}<span>${t(lang, 'shareCardShare')}</span>
         </button>
-        <button type="button" class="btn-secondary" data-action="close-share-card" style="margin-top:10px;">${t(lang, 'cancel')}</button>
+        <button type="button" class="btn-secondary mt-10" data-action="close-share-card">${t(lang, 'cancel')}</button>
       </div>
     </div>`;
 }
@@ -486,14 +489,14 @@ function renderReminderSection(lang) {
   if (cap.mode === 'blocked') {
     return `
       <section style="background:var(--card-white); border:1px solid var(--card-border); border-radius:20px; padding:16px; display:flex; flex-direction:column; gap:8px;">
-        <div style="font-size:16px; font-weight:800; color:var(--ink);">🔔 ${t(lang, 'reminderTitle')}</div>
+        <div style="font-size:16px; font-weight:800; color:var(--ink); display:flex; align-items:center; gap:8px;">${icon('bell', { size: 18 })}<span>${t(lang, 'reminderTitle')}</span></div>
         <p style="margin:0; font-size:14px; color:var(--ink-soft); font-weight:600; line-height:1.45;">${t(lang, 'reminderBlocked')}</p>
       </section>`;
   }
   if (!reminderSwitchVisible(cap)) return '';
   return `
     <section style="background:var(--card-white); border:1px solid var(--card-border); border-radius:20px; padding:16px; display:flex; flex-direction:column; gap:10px;">
-      <div style="font-size:16px; font-weight:800; color:var(--ink);">🔔 ${t(lang, 'reminderTitle')}</div>
+      <div style="font-size:16px; font-weight:800; color:var(--ink); display:flex; align-items:center; gap:8px;">${icon('bell', { size: 18 })}<span>${t(lang, 'reminderTitle')}</span></div>
       <p style="margin:0; font-size:14px; color:var(--ink-soft); font-weight:600; line-height:1.45;">${t(lang, 'reminderDesc')}</p>
       <div class="lang-toggle" role="group" aria-label="${t(lang, 'reminderTitle')}" style="width:100%; justify-content:stretch;">
         <button type="button" class="lang-seg ${on ? '' : 'active'}" data-action="set-reminder" data-on="0" aria-pressed="${on ? 'false' : 'true'}" style="flex:1; min-height:44px; font-size:15px;">${t(lang, 'reminderOff')}</button>
@@ -592,7 +595,7 @@ function renderConfirmSheet(lang) {
       <div class="bottom-sheet" onclick="event.stopPropagation()">
         <div class="sheet-handle"></div>
         <div style="display:flex; align-items:center; gap:12px; margin-bottom:10px;">
-          <div style="width:50px; height:50px; border-radius:15px; background:var(--saffron-tint); display:grid; place-items:center; font-size:26px;">🗑️</div>
+          <div style="width:50px; height:50px; border-radius:15px; background:var(--saffron-tint); color:var(--danger); display:grid; place-items:center;">${icon('trash', { size: 24 })}</div>
           <div style="font-size:21px; font-weight:800;">${title}</div>
         </div>
         <p style="font-size:16px; color:var(--ink-soft); margin:0 0 18px; line-height:1.45;">${msg}</p>
@@ -610,7 +613,7 @@ function renderEditPersonSheet(col, lang) {
     <div class="scrim" data-action="close-edit-person">
       <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:90dvh; overflow-y:auto;">
         <div class="sheet-handle"></div>
-        <div style="font-size:20px; font-weight:800; margin-bottom:12px;">✏️ ${t(lang, 'editPersonBtn')}</div>
+        <div style="font-size:20px; font-weight:800; margin-bottom:12px; display:flex; align-items:center; gap:8px;">${icon('edit', { size: 20 })}<span>${t(lang, 'editPersonBtn')}</span></div>
         <form id="edit-person-form" style="display:flex; flex-direction:column; gap:10px;">
           <label style="display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:700; color:var(--ink-soft);">
             <span>${t(lang, 'personNamePlaceholder')}</span>
@@ -644,25 +647,25 @@ function renderExpensesSheet(col, lang) {
   const isEditing = Boolean(es.editingId);
   return `
     <div class="scrim" data-action="close-expenses-sheet">
-      <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:92dvh; overflow-y:auto;">
+      <div class="bottom-sheet sheet-scroll-plain" onclick="event.stopPropagation()">
         <div class="sheet-handle"></div>
-        <div style="font-size:20px; font-weight:800; margin-bottom:10px;">💸 ${t(lang, 'expensesTitle')} (${summary.expenseCount})</div>
+        <div class="sheet-title">${icon('wallet', { size: 22 })}<span>${t(lang, 'expensesTitle')} (${summary.expenseCount})</span></div>
         <div class="kharcha-grid" style="margin-bottom:12px;">
           <div class="kharcha-stat collected"><div class="k">${t(lang, 'collected')}</div><div class="v">${escapeHtml(money(summary.collectedPaise, curr))}</div></div>
           <div class="kharcha-stat spent"><div class="k">${t(lang, 'spent')}</div><div class="v">${escapeHtml(money(summary.spentPaise, curr))}</div></div>
           <div class="kharcha-stat balance ${summary.balancePaise < 0 ? 'negative' : ''}"><div class="k">${t(lang, 'balance')}</div><div class="v">${escapeHtml(money(summary.balancePaise, curr))}</div></div>
         </div>
 
-        <form id="expense-form" style="display:flex; flex-direction:column; gap:8px; background:var(--card-white); border:1px solid var(--card-border); border-radius:16px; padding:12px; margin-bottom:12px;">
+        <form id="expense-form" class="form-card" style="margin-bottom:12px;">
           <div style="font-size:14px; font-weight:800; color:var(--ink-soft);">${t(lang, isEditing ? 'editExpenseBtn' : 'addExpenseBtn')}</div>
           <input id="expense-title-input" type="text" maxlength="${MAX_EXPENSE_TITLE_LENGTH}" class="text-input" style="min-height:44px;" placeholder="${escapeHtml(t(lang, 'expenseWhatPlaceholder'))}" aria-label="${escapeHtml(t(lang, 'expenseWhatLabel'))}" value="${escapeHtml(es.title)}" required />
-          <div style="display:flex; gap:8px;">
-            <input id="expense-amount-input" type="number" inputmode="decimal" min="1" step="0.01" class="text-input" style="min-height:44px; flex:1;" placeholder="${escapeHtml(t(lang, 'expenseAmountLabel'))} (${escapeHtml(sym)})" aria-label="${escapeHtml(t(lang, 'expenseAmountLabel'))}" value="${escapeHtml(es.amountStr)}" required />
-            <input id="expense-date-input" type="text" maxlength="24" class="text-input" style="min-height:44px; flex:1;" placeholder="${escapeHtml(t(lang, 'expenseDateLabel'))}" aria-label="${escapeHtml(t(lang, 'expenseDateLabel'))}" value="${escapeHtml(es.date)}" />
+          <div class="expense-split-row">
+            <input id="expense-amount-input" type="number" inputmode="decimal" min="1" step="0.01" class="text-input" placeholder="${escapeHtml(t(lang, 'expenseAmountLabel'))} (${escapeHtml(sym)})" aria-label="${escapeHtml(t(lang, 'expenseAmountLabel'))}" value="${escapeHtml(es.amountStr)}" required />
+            <input id="expense-date-input" type="text" maxlength="24" class="text-input" placeholder="${escapeHtml(t(lang, 'expenseDateLabel'))}" aria-label="${escapeHtml(t(lang, 'expenseDateLabel'))}" value="${escapeHtml(es.date)}" />
           </div>
-          <input id="expense-note-input" type="text" maxlength="${MAX_EXPENSE_NOTE_LENGTH}" class="text-input" style="min-height:44px;" placeholder="${escapeHtml(t(lang, 'notePlaceholder'))}" value="${escapeHtml(es.note)}" />
-          ${es.error ? `<div data-testid="expense-error" style="font-size:13px; color:var(--danger); font-weight:700;">${escapeHtml(es.error)}</div>` : ''}
-          <div style="display:flex; gap:8px; margin-top:2px;">
+          <input id="expense-note-input" type="text" maxlength="${MAX_EXPENSE_NOTE_LENGTH}" class="text-input" style="min-height:44px;" placeholder="${escapeHtml(t(lang, 'expenseNotePlaceholder'))}" value="${escapeHtml(es.note)}" />
+          ${es.error ? `<div data-testid="expense-error" class="inline-error-text">${escapeHtml(es.error)}</div>` : ''}
+          <div class="flex-row-gap8" style="margin-top:2px;">
             <button type="submit" class="btn-primary" style="min-height:48px; flex:1; font-size:16px;">✓ ${t(lang, isEditing ? 'save' : 'addExpenseBtn')}</button>
             ${isEditing ? `<button type="button" class="btn-secondary" data-action="cancel-edit-expense" style="min-height:48px; width:auto; padding:0 16px; font-size:14px;">${t(lang, 'cancel')}</button>` : ''}
           </div>
@@ -671,25 +674,25 @@ function renderExpensesSheet(col, lang) {
         ${
           summary.expenses.length === 0
             ? `<div style="font-size:14px; color:var(--ink-muted); font-weight:600; text-align:center; padding:10px 4px;">${t(lang, 'noExpensesYet')}</div>`
-            : `<div style="display:flex; flex-direction:column; gap:8px;">
+            : `<div class="expense-list">
               ${summary.expenses
                 .map(
                   (exp) => `
-                <div style="background:var(--card-white); border:1px solid var(--card-border); border-radius:14px; padding:10px 12px; display:flex; align-items:center; gap:8px;">
-                  <div style="flex:1; min-width:0;">
-                    <div style="font-size:15px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(exp.title)}</div>
-                    ${exp.date || exp.note ? `<div style="font-size:12px; color:var(--ink-muted);">${[escapeHtml(exp.date || ''), escapeHtml(exp.note || '')].filter(Boolean).join(' · ')}</div>` : ''}
+                <div class="expense-row">
+                  <div class="flex-1-min">
+                    <div class="expense-row-title">${escapeHtml(exp.title)}</div>
+                    ${exp.date || exp.note ? `<div class="expense-row-sub">${[escapeHtml(exp.date || ''), escapeHtml(exp.note || '')].filter(Boolean).join(' · ')}</div>` : ''}
                   </div>
-                  <div style="font-size:15px; font-weight:800; color:var(--pending-text); white-space:nowrap;">${escapeHtml(money(exp.amountPaise, curr))}</div>
-                  <button type="button" class="icon-btn" style="width:40px; height:40px; font-size:16px;" data-action="open-edit-expense" data-id="${escapeHtml(col.id)}" data-expense-id="${escapeHtml(exp.id)}" aria-label="${t(lang, 'editExpenseBtn')}">✏️</button>
-                  <button type="button" class="icon-btn" style="width:40px; height:40px; font-size:16px; color:var(--danger);" data-action="delete-expense" data-id="${escapeHtml(col.id)}" data-expense-id="${escapeHtml(exp.id)}" aria-label="${t(lang, 'deleteExpenseBtn')}">🗑️</button>
+                  <div class="expense-row-amt">${escapeHtml(money(exp.amountPaise, curr))}</div>
+                  <button type="button" class="icon-btn" data-action="open-edit-expense" data-id="${escapeHtml(col.id)}" data-expense-id="${escapeHtml(exp.id)}" aria-label="${t(lang, 'editExpenseBtn')}">${icon('edit', { size: 18 })}</button>
+                  <button type="button" class="icon-btn icon-btn-danger" data-action="delete-expense" data-id="${escapeHtml(col.id)}" data-expense-id="${escapeHtml(exp.id)}" aria-label="${t(lang, 'deleteExpenseBtn')}">${icon('trash', { size: 18 })}</button>
                 </div>`
                 )
                 .join('')}
             </div>`
         }
 
-        <button type="button" class="btn-secondary" data-action="close-expenses-sheet" style="margin-top:12px;">${t(lang, 'closeSheet')}</button>
+        <button type="button" class="btn-secondary mt-12" data-action="close-expenses-sheet">${t(lang, 'closeSheet')}</button>
       </div>
     </div>`;
 }
@@ -705,7 +708,7 @@ function renderEditCollectionSheet(col, lang) {
     <div class="scrim" data-action="close-edit-collection">
       <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:92dvh; overflow-y:auto;">
         <div class="sheet-handle"></div>
-        <div style="font-size:20px; font-weight:800; margin-bottom:12px;">✏️ ${t(lang, 'editCollectionTitle')}</div>
+        <div style="font-size:20px; font-weight:800; margin-bottom:12px; display:flex; align-items:center; gap:8px;">${icon('edit', { size: 20 })}<span>${t(lang, 'editCollectionTitle')}</span></div>
         <form id="edit-collection-form" style="display:flex; flex-direction:column; gap:10px;">
           <label style="display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:700; color:var(--ink-soft);">
             <span>${t(lang, 'collectionTitleLabel')}</span>
@@ -766,45 +769,49 @@ function renderAddPeopleSheet(col, lang) {
   const d = appContext.addDraft;
   return `
     <div class="scrim" data-action="close-add-people">
-      <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:88dvh; overflow-y:auto;">
-        <div class="sheet-handle"></div>
-        <div style="font-size:21px; font-weight:800; margin-bottom:10px;">➕ ${t(lang, 'addPeople')}</div>
-        <div style="display:flex; gap:8px; margin-bottom:10px;">
-          <button type="button" class="btn-secondary" data-action="add-people-contacts" style="flex:1; min-height:50px; font-size:15px;">
-            <span>📇</span><span>${t(lang, 'fromContacts')}</span>
-          </button>
-          <button type="button" class="btn-secondary" data-action="open-paste-list" data-target="add" style="flex:1; min-height:50px; font-size:15px;">
-            <span>📋</span><span>${t(lang, 'pasteListBtn')}</span>
-          </button>
-        </div>
-        ${d.message ? `<div style="font-size:13px; color:var(--pending-text); background:var(--saffron-tint); padding:8px 12px; border-radius:12px; font-weight:600; margin-bottom:8px;">${escapeHtml(d.message)}</div>` : ''}
-        <form id="add-people-form" style="display:flex; flex-direction:column; gap:8px;">
-          <input id="add-name-input" type="text" class="text-input" style="min-height:48px;" placeholder="${escapeHtml(t(lang, 'personNamePlaceholder'))}" value="${escapeHtml(d.name)}" />
-          <div style="display:flex; gap:8px;">
-            <input id="add-phone-input" type="tel" class="text-input" style="min-height:48px; flex:1;" placeholder="${escapeHtml(t(lang, 'personPhonePlaceholder'))}" value="${escapeHtml(d.phone)}" />
-            <input id="add-amount-input" type="number" inputmode="decimal" min="0" class="text-input" style="min-height:48px; width:112px; flex-shrink:0;" placeholder="${escapeHtml(t(lang, 'customAmountWithSym', { sym: currencySymbol(col.currency) }))}" value="${escapeHtml(d.amount || '')}" />
+      <div class="bottom-sheet sheet-with-footer" onclick="event.stopPropagation()">
+        <div class="sheet-scroll-body">
+          <div class="sheet-handle"></div>
+          <div style="font-size:21px; font-weight:800; margin-bottom:10px; display:flex; align-items:center; gap:8px;">${icon('plus', { size: 22 })}<span>${t(lang, 'addPeople')}</span></div>
+          <div style="display:flex; gap:8px; margin-bottom:10px;">
+            <button type="button" class="btn-secondary" data-action="add-people-contacts" style="flex:1; min-height:50px; font-size:15px;">
+              ${icon('contacts', { size: 18 })}<span>${t(lang, 'fromContacts')}</span>
+            </button>
+            <button type="button" class="btn-secondary" data-action="open-paste-list" data-target="add" style="flex:1; min-height:50px; font-size:15px;">
+              ${icon('clipboard', { size: 18 })}<span>${t(lang, 'pasteListBtn')}</span>
+            </button>
           </div>
-          <input id="add-note-input" type="text" maxlength="${MAX_NOTE_LENGTH}" class="text-input" style="min-height:46px; font-size:15px;" placeholder="${escapeHtml(t(lang, 'notePlaceholder'))}" value="${escapeHtml(d.note || '')}" />
-          <button type="submit" class="btn-primary" style="min-height:48px; font-size:17px;">${t(lang, 'addPersonBtn')}</button>
-        </form>
-        ${d.people.length ? `
-        <div style="display:flex; flex-direction:column; gap:8px; max-height:200px; overflow-y:auto; margin-top:10px;">
-          ${d.people.map((p, idx) => `
-            <div class="draft-person-row">
-              <div class="avatar-circle" style="background:${p.avatarColor}; width:44px; height:44px; min-width:44px;">${escapeHtml(avatarInitial(p.name))}</div>
-              <div style="flex:1; min-width:0;">
-                <div style="font-size:17px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(p.name)}</div>
-                <div style="font-size:13px; color:var(--ink-muted);">
-                  ${[escapeHtml(p.rawPhone), typeof p.amountPaise === 'number' ? money(p.amountPaise, col.currency) : '', escapeHtml(p.note || '')].filter(Boolean).join(' · ')}
+          ${d.message ? `<div style="font-size:13px; color:var(--pending-text); background:var(--saffron-tint); padding:8px 12px; border-radius:12px; font-weight:600; margin-bottom:8px;">${escapeHtml(d.message)}</div>` : ''}
+          <form id="add-people-form" style="display:flex; flex-direction:column; gap:8px;">
+            <input id="add-name-input" type="text" class="text-input" style="min-height:48px;" placeholder="${escapeHtml(t(lang, 'personNamePlaceholder'))}" value="${escapeHtml(d.name)}" />
+            <div class="add-person-split-row">
+              <input id="add-phone-input" type="tel" class="text-input" placeholder="${escapeHtml(t(lang, 'personPhonePlaceholder'))}" value="${escapeHtml(d.phone)}" />
+              <input id="add-amount-input" type="number" inputmode="decimal" min="0" class="text-input" placeholder="${escapeHtml(t(lang, 'customAmountWithSym', { sym: currencySymbol(col.currency) }))}" value="${escapeHtml(d.amount || '')}" />
+            </div>
+            <input id="add-note-input" type="text" maxlength="${MAX_NOTE_LENGTH}" class="text-input" style="min-height:46px; font-size:15px;" placeholder="${escapeHtml(t(lang, 'notePlaceholder'))}" value="${escapeHtml(d.note || '')}" />
+            <button type="submit" class="btn-primary" style="min-height:48px; font-size:17px;">${t(lang, 'addPersonBtn')}</button>
+          </form>
+          ${d.people.length ? `
+          <div style="display:flex; flex-direction:column; gap:8px; margin-top:10px;">
+            ${d.people.map((p, idx) => `
+              <div class="draft-person-row">
+                <div class="avatar-circle" style="background:${p.avatarColor}; width:44px; height:44px; min-width:44px;">${escapeHtml(avatarInitial(p.name))}</div>
+                <div style="flex:1; min-width:0;">
+                  <div style="font-size:17px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(p.name)}</div>
+                  <div style="font-size:13px; color:var(--ink-muted);">
+                    ${[escapeHtml(p.rawPhone), typeof p.amountPaise === 'number' ? money(p.amountPaise, col.currency) : '', escapeHtml(p.note || '')].filter(Boolean).join(' · ')}
+                  </div>
                 </div>
-              </div>
-              <button type="button" class="remove-circle-btn" data-action="remove-add-person" data-index="${idx}" aria-label="Remove ${escapeHtml(p.name)}">✕</button>
-            </div>`).join('')}
-        </div>` : ''}
-        <button type="button" class="btn-primary" data-action="save-add-people" data-id="${escapeHtml(col.id)}" style="margin-top:14px;" ${d.people.length ? '' : 'disabled'}>
-          ✓ ${t(lang, 'save')} (${d.people.length})
-        </button>
-        <button type="button" class="btn-secondary" data-action="close-add-people" style="margin-top:10px;">${t(lang, 'cancel')}</button>
+                <button type="button" class="remove-circle-btn" data-action="remove-add-person" data-index="${idx}" aria-label="Remove ${escapeHtml(p.name)}">${icon('close', { size: 16 })}</button>
+              </div>`).join('')}
+          </div>` : ''}
+        </div>
+        <div class="sheet-sticky-footer">
+          <button type="button" class="btn-primary" data-action="save-add-people" data-id="${escapeHtml(col.id)}" ${d.people.length ? '' : 'disabled'}>
+            ✓ ${t(lang, 'save')} (${d.people.length})
+          </button>
+          <button type="button" class="btn-secondary" data-action="close-add-people">${t(lang, 'cancel')}</button>
+        </div>
       </div>
     </div>
   `;
@@ -1030,10 +1037,10 @@ function renderCollectionCard(col, lang) {
     >
       <div class="collection-card-top">
         <div class="collection-type-icon">${emoji}</div>
-        <div style="flex:1; min-width:0;">
-          <div style="font-size:20px; font-weight:800; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(col.title)}</div>
-          <div style="font-size:14px; color:var(--ink-muted); font-weight:600;">
-            ${t(lang, 'peopleCount', { count: tally.totalCount })}${col.deadline ? ` · 📅 ${escapeHtml(col.deadline)}` : ''}
+        <div class="flex-1-min">
+          <div class="card-title-row">${escapeHtml(col.title)}</div>
+          <div class="card-meta-row">
+            ${t(lang, 'peopleCount', { count: tally.totalCount })}${col.deadline ? ` · <span class="card-deadline-inline">${icon('calendar', { size: 13 })}${escapeHtml(col.deadline)}</span>` : ''}
           </div>
         </div>
         <div class="collection-pct-chip">${tally.percent}%</div>
@@ -1044,15 +1051,60 @@ function renderCollectionCard(col, lang) {
       </div>
 
       <div class="collection-card-bottom">
-        <div style="font-size:23px; font-weight:800; color:var(--ink);">
-          ${collectedStr} <span style="font-size:15px; color:var(--ink-muted); font-weight:600;">/ ${totalStr}</span>
+        <div class="card-amount-row">
+          ${collectedStr} <span class="card-total-sub">/ ${totalStr}</span>
         </div>
-        <div style="font-size:15px; font-weight:700; color:var(--green);">
+        <div class="card-ratio-pill">
           ${tally.paidCount}/${tally.totalCount} ✓
         </div>
       </div>
     </button>
   `;
+}
+
+function paintProModalThumbs() {
+  if (!appContext.proSheetOpen || typeof document === 'undefined') return;
+  const hisaabCanvas = document.getElementById('pro-thumb-hisaab');
+  const receiptCanvas = document.getElementById('pro-thumb-receipt');
+  if (!hisaabCanvas && !receiptCanvas) return;
+
+  const lang = getLang();
+  const cols = appContext.state?.collections || [];
+  const routeId = appContext.route?.params?.id;
+  const activeCol = (routeId && cols.find((c) => c.id === routeId)) || cols.find((c) => (c.people || []).length > 0);
+  const sampleCol = activeCol && activeCol.people.length > 0
+    ? activeCol
+    : {
+        id: 'pro_sample',
+        title: t(lang, 'preset_festival'),
+        type: 'festival',
+        currency: DEFAULT_CURRENCY,
+        amountMode: 'perPerson',
+        amountPerPersonPaise: 50000,
+        expenses: [],
+        people: [
+          { id: 'sp1', name: 'Priya Sharma', status: 'paid', method: 'cash' },
+          { id: 'sp2', name: 'Amit Verma', status: 'paid', method: 'online' },
+          { id: 'sp3', name: 'Rohan Mehta', status: 'pending' }
+        ]
+      };
+
+  if (hisaabCanvas) {
+    drawHisaabPngToCanvas(hisaabCanvas, hisaabModelFor(sampleCol), { preview: true });
+  }
+  if (receiptCanvas) {
+    let paidIdx = sampleCol.people.findIndex((p) => p.status === 'paid' || p.status === 'partial');
+    let receiptCol = sampleCol;
+    if (paidIdx === -1) {
+      paidIdx = 0;
+      receiptCol = {
+        ...sampleCol,
+        people: sampleCol.people.map((p, idx) => (idx === 0 ? { ...p, status: 'paid', method: 'cash' } : p))
+      };
+    }
+    const rModel = receiptModelFor(receiptCol, receiptCol.people[paidIdx].id);
+    if (rModel) drawReceiptCardToCanvas(receiptCanvas, rModel, { preview: true });
+  }
 }
 
 function renderProModal(lang) {
@@ -1067,25 +1119,35 @@ function renderProModal(lang) {
   ];
   return `
     <div class="scrim" data-action="close-pro-sheet">
-      <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:92dvh; overflow-y:auto;">
+      <div class="bottom-sheet sheet-scroll-plain" onclick="event.stopPropagation()">
         <div class="sheet-handle"></div>
-        <div style="display:flex; align-items:center; gap:12px; margin-bottom:10px;">
-          <div style="width:50px; height:50px; border-radius:15px; background:var(--saffron-tint); display:grid; place-items:center; font-size:26px;">⭐</div>
-          <div style="font-size:21px; font-weight:800;">${t(lang, 'proTitle')}</div>
+        <div class="pro-sheet-head">
+          <div class="pro-sheet-badge">${icon('star', { size: 24 })}</div>
+          <div class="pro-sheet-title">${t(lang, 'proTitle')}</div>
         </div>
-        <p style="font-size:15px; color:var(--ink-soft); margin:0 0 12px; line-height:1.45;">
+        <p class="pro-sheet-desc">
           ${t(lang, 'proDesc', { price: escapeHtml(displayPrice) })}
         </p>
-        <ul style="margin:0 0 14px; padding:0; list-style:none; display:flex; flex-direction:column; gap:6px;">
-          ${benefits.map((b) => `<li style="font-size:14px; font-weight:700; color:var(--ink); display:flex; gap:8px; align-items:flex-start;"><span style="color:var(--green);">✓</span><span>${escapeHtml(b)}</span></li>`).join('')}
+        <div class="pro-preview-strip">
+          <div class="pro-thumb-card">
+            <canvas id="pro-thumb-hisaab" class="pro-thumb-canvas" width="1080" height="1520" aria-label="${t(lang, 'hisaabSheetTitle')}"></canvas>
+            <div class="pro-thumb-caption">${t(lang, 'hisaabSheetTitle')}</div>
+          </div>
+          <div class="pro-thumb-card">
+            <canvas id="pro-thumb-receipt" class="pro-thumb-canvas" width="1080" height="1080" aria-label="${t(lang, 'receiptSheetTitle')}"></canvas>
+            <div class="pro-thumb-caption">${t(lang, 'receiptSheetTitle')}</div>
+          </div>
+        </div>
+        <ul class="pro-benefit-list">
+          ${benefits.map((b) => `<li class="pro-benefit-item"><span class="pro-benefit-check">${icon('check', { size: 16 })}</span><span>${escapeHtml(b)}</span></li>`).join('')}
         </ul>
         ${
           appContext.proSheetReason === 'limit' && !appContext.state.settings.isPro
-            ? `<p data-pro-limit-note style="font-size:15px; color:var(--ink); margin:0 0 12px; line-height:1.45; font-weight:700;">${t(lang, 'proLimitNote', { limit: FREE_COLLECTION_LIMIT })}</p>`
+            ? `<p data-pro-limit-note class="pro-limit-note">${t(lang, 'proLimitNote', { limit: FREE_COLLECTION_LIMIT })}</p>`
             : ''
         }
         ${renderBillingActionBlock(lang, { ctaKey: 'buyPro', ctaPlainKey: 'buyProPlain', showOneTimeLine: true })}
-        <button type="button" class="btn-secondary" data-action="close-pro-sheet" style="margin-top:10px;">
+        <button type="button" class="btn-secondary mt-10" data-action="close-pro-sheet">
           ${t(lang, 'closeSheet')}
         </button>
       </div>
@@ -1114,7 +1176,7 @@ function renderHomeScreen() {
         </div>
         <div class="header-right">
           ${renderLanguageToggle()}
-          <button type="button" class="icon-btn" data-action="open-settings" title="${t(lang, 'settings')}" aria-label="${t(lang, 'settings')}">⚙️</button>
+          <button type="button" class="icon-btn" data-action="open-settings" title="${t(lang, 'settings')}" aria-label="${t(lang, 'settings')}">${icon('settings', { size: 20 })}</button>
         </div>
       </header>
 
@@ -1125,11 +1187,11 @@ function renderHomeScreen() {
         collections.length === 0
           ? `
         <div class="empty-card">
-          <div style="width:64px; height:64px; border-radius:18px; background:var(--saffron-tint); display:grid; place-items:center; font-size:34px;">💰</div>
-          <div style="font-size:20px; font-weight:800;">${t(lang, 'emptyTitle')}</div>
-          <div style="font-size:15px; color:var(--ink-muted); max-width:260px;">${t(lang, 'emptySub')}</div>
-          <button type="button" class="btn-secondary" style="margin-top:8px;" data-action="seed-samples">
-            <span>📋</span>
+          <div class="empty-badge">${icon('wallet', { size: 32 })}</div>
+          <div class="empty-title">${t(lang, 'emptyTitle')}</div>
+          <div class="empty-sub">${t(lang, 'emptySub')}</div>
+          <button type="button" class="btn-secondary mt-8" data-action="seed-samples">
+            ${icon('clipboard', { size: 18 })}
             <span>${t(lang, 'loadSampleData')}</span>
           </button>
         </div>
@@ -1148,13 +1210,13 @@ function renderHomeScreen() {
           ? `
         <div style="margin-top:6px;">
           <button type="button" class="btn-secondary" data-action="toggle-show-archived" style="min-height:46px; font-size:15px;">
-            <span>📦</span>
+            ${icon('archive', { size: 18 })}
             <span>${t(lang, 'archivedSection', { count: archived.length })}</span>
             <span>${appContext.showArchived ? '▴' : '▾'}</span>
           </button>
           ${
             appContext.showArchived
-              ? `<div class="collection-list" style="margin-top:10px; opacity:0.85;">${archived.map((col) => renderCollectionCard(col, lang)).join('')}</div>`
+              ? `<div class="collection-list col-list-archived">${archived.map((col) => renderCollectionCard(col, lang)).join('')}</div>`
               : ''
           }
         </div>
@@ -1164,7 +1226,7 @@ function renderHomeScreen() {
 
       <div class="bottom-bar">
         <button type="button" class="btn-primary" data-action="start-new-collection">
-          <span style="font-size:28px; line-height:1;">＋</span>
+          ${icon('plus', { size: 22 })}
           <span>${t(lang, 'newCollection')}</span>
         </button>
       </div>
@@ -1194,7 +1256,7 @@ function renderPasteListSheet(lang) {
     <div class="scrim" data-action="close-paste-list">
       <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:92dvh; overflow-y:auto;">
         <div class="sheet-handle"></div>
-        <div style="font-size:20px; font-weight:800; margin-bottom:6px;">📋 ${t(lang, 'pasteListBtn')}</div>
+        <div style="font-size:20px; font-weight:800; margin-bottom:6px; display:flex; align-items:center; gap:8px;">${icon('clipboard', { size: 20 })}<span>${t(lang, 'pasteListBtn')}</span></div>
         <p style="margin:0 0 10px; font-size:13px; color:var(--ink-soft); font-weight:600; line-height:1.4;">${t(lang, 'pasteListHint')}</p>
         <textarea id="paste-list-textarea" rows="5" class="text-input" style="min-height:112px; font-size:14px; font-weight:600; resize:vertical;" placeholder="${escapeHtml(t(lang, 'pasteListPlaceholder'))}">${escapeHtml(ps.text)}</textarea>
         <button type="button" class="btn-secondary" data-action="preview-paste-list" style="margin-top:8px; min-height:48px; font-size:16px;">
@@ -1294,8 +1356,9 @@ function renderCreateScreen() {
   } else if (w.step === 1) {
     const numericRupees = Number(w.amountStr || '0');
     const wCurr = normalizeCurrency(w.currency);
-    const formattedAmount = money(Math.round(numericRupees * 100), wCurr);
-    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0', '⌫'];
+    const formattedAmount = formatNumpadDisplay(w.amountStr, wCurr);
+    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
+    const bottomKeys = ['00', '0', '.', '⌫'];
 
     bodyHtml = `
       <div class="amount-display-card">
@@ -1336,6 +1399,20 @@ function renderCreateScreen() {
             (k) => `
           <button
             type="button"
+            class="numpad-key"
+            data-action="numpad-press"
+            data-key="${k}"
+          >${k}</button>
+        `
+          )
+          .join('')}
+      </div>
+      <div class="numpad-bottom-row" role="group" aria-label="Decimal and controls">
+        ${bottomKeys
+          .map(
+            (k) => `
+          <button
+            type="button"
             class="numpad-key ${k === '⌫' ? 'backspace' : ''}"
             data-action="numpad-press"
             data-key="${k}"
@@ -1361,15 +1438,15 @@ function renderCreateScreen() {
     bodyHtml = `
       <div class="people-source-row">
         <button type="button" class="source-btn active" data-action="pick-contacts">
-          <div style="font-size:28px; line-height:1;">📇</div>
+          ${icon('contacts', { size: 24 })}
           <div style="font-size:14px; font-weight:800;">${t(lang, 'fromContacts')}</div>
         </button>
         <button type="button" class="source-btn" data-action="open-paste-list" data-target="wizard">
-          <div style="font-size:28px; line-height:1;">📋</div>
+          ${icon('clipboard', { size: 24 })}
           <div style="font-size:14px; font-weight:800;">${t(lang, 'pasteListBtn')}</div>
         </button>
         <button type="button" class="source-btn" data-action="focus-manual-person">
-          <div style="font-size:28px; line-height:1;">⌨️</div>
+          ${icon('keyboard', { size: 24 })}
           <div style="font-size:14px; font-weight:800;">${t(lang, 'typeName')}</div>
         </button>
       </div>
@@ -1391,12 +1468,11 @@ function renderCreateScreen() {
             value="${escapeHtml(w.draftName)}"
           />
         </div>
-        <div style="display:flex; gap:8px;">
+        <div class="add-person-split-row">
           <input
             id="person-phone-input"
             type="tel"
             class="text-input"
-            style="min-height:48px; flex:1;"
             placeholder="${escapeHtml(t(lang, 'personPhonePlaceholder'))}"
             value="${escapeHtml(w.draftPhone)}"
           />
@@ -1406,7 +1482,6 @@ function renderCreateScreen() {
             inputmode="decimal"
             min="0"
             class="text-input"
-            style="min-height:48px; width:108px; flex-shrink:0;"
             placeholder="${escapeHtml(t(lang, 'customAmountWithSym', { sym: currencySymbol(w.currency) }))}"
             value="${escapeHtml(w.draftAmount || '')}"
           />
@@ -1434,7 +1509,7 @@ function renderCreateScreen() {
         </div>
       </div>
 
-      <div style="display:flex; flex-direction:column; gap:8px; max-height:240px; overflow-y:auto;">
+      <div style="display:flex; flex-direction:column; gap:8px;">
         ${w.people
           .map(
             (p, idx) => `
@@ -1454,7 +1529,7 @@ function renderCreateScreen() {
               data-action="remove-draft-person"
               data-index="${idx}"
               aria-label="Remove ${escapeHtml(p.name)}"
-            >✕</button>
+            >${icon('close', { size: 16 })}</button>
           </div>
         `
           )
@@ -1462,7 +1537,7 @@ function renderCreateScreen() {
       </div>
 
       <label class="deadline-card" for="deadline-input">
-        <span style="font-size:22px;">📅</span>
+        <span style="color:var(--pending-text); display:inline-flex;">${icon('calendar', { size: 22 })}</span>
         <div style="flex:1; min-width:0;">
           <div style="font-size:13px; color:var(--pending-text); font-weight:600;">${t(lang, 'deadlineOptional')}</div>
           <input
@@ -1475,7 +1550,7 @@ function renderCreateScreen() {
         </div>
       </label>
 
-      <div class="bottom-bar">
+      <div class="sticky-bottom-bar">
         <button
           type="button"
           class="btn-primary"
@@ -1493,7 +1568,7 @@ function renderCreateScreen() {
     <main class="screen" data-screen="create">
       <header class="header-row">
         <div class="header-left">
-          <button type="button" class="back-btn" data-action="wizard-back" aria-label="Back">←</button>
+          <button type="button" class="back-btn" data-action="wizard-back" aria-label="Back">${icon('back', { size: 20 })}</button>
           <h1 class="screen-title">${stepTitle}</h1>
         </div>
       </header>
@@ -1559,7 +1634,7 @@ function renderMarkPaidSheet(col, lang) {
             data-person-id="${escapeHtml(person.id)}"
             data-method="cash"
           >
-            <div style="font-size:34px; line-height:1;">💵</div>
+            ${icon('cash', { size: 30 })}
             <div>${t(lang, 'cash')}</div>
           </button>
           <button
@@ -1569,7 +1644,7 @@ function renderMarkPaidSheet(col, lang) {
             data-person-id="${escapeHtml(person.id)}"
             data-method="online"
           >
-            <div style="font-size:34px; line-height:1;">📱</div>
+            ${icon('smartphone', { size: 30 })}
             <div>${t(lang, 'online')}</div>
           </button>
         </div>
@@ -1585,8 +1660,9 @@ function renderMarkPaidSheet(col, lang) {
             data-id="${escapeHtml(col.id)}"
             data-person-id="${escapeHtml(person.id)}"
           >
-            <span>🧾</span>
-            <span>${t(lang, 'sendReceiptBtn')} ⭐</span>
+            ${icon('receipt', { size: 18 })}
+            <span>${t(lang, 'sendReceiptBtn')}</span>
+            ${icon('star', { size: 16 })}
           </button>
           <button
             type="button"
@@ -1603,10 +1679,10 @@ function renderMarkPaidSheet(col, lang) {
         }
         <div style="display:flex; gap:10px; margin-top:12px;">
           <button type="button" class="btn-secondary" data-action="open-edit-person" data-id="${escapeHtml(col.id)}" data-person-id="${escapeHtml(person.id)}" style="flex:1; min-height:48px; font-size:15px;">
-            <span>✏️</span><span>${t(lang, 'editPersonBtn')}</span>
+            ${icon('edit', { size: 16 })}<span>${t(lang, 'editPersonBtn')}</span>
           </button>
           <button type="button" class="btn-secondary" data-action="ask-remove-person" data-id="${escapeHtml(col.id)}" data-person-id="${escapeHtml(person.id)}" style="flex:1; min-height:48px; font-size:15px; color:var(--danger);">
-            <span>🗑️</span><span>${t(lang, 'removePersonBtn')}</span>
+            ${icon('trash', { size: 16 })}<span>${t(lang, 'removePersonBtn')}</span>
           </button>
         </div>
       </div>
@@ -1633,7 +1709,7 @@ function renderUndoToast(lang) {
       <div class="undo-toast-actions">
         ${
           showReceipt
-            ? `<button type="button" class="undo-btn" data-action="open-receipt-sheet" data-id="${escapeHtml(collectionId)}" data-person-id="${escapeHtml(personId)}" style="color:#FFFFFF; border-color:rgba(255,255,255,0.35);">🧾 ${t(lang, 'receiptShortBtn')}</button>`
+            ? `<button type="button" class="undo-btn undo-btn-receipt" data-action="open-receipt-sheet" data-id="${escapeHtml(collectionId)}" data-person-id="${escapeHtml(personId)}">${icon('receipt', { size: 16 })}<span>${t(lang, 'receiptShortBtn')}</span></button>`
             : ''
         }
         <button type="button" class="undo-btn" data-action="undo-last-payment">
@@ -1665,7 +1741,7 @@ function renderDetailPersonListHtml(col, lang, activeTab, query) {
         : activeTab === 'paid'
           ? t(lang, 'noPaidYet')
           : t(lang, 'emptyTitle');
-    return `<div style="background:var(--card-white); border:1px dashed var(--btn-border); border-radius:var(--radius-row); padding:22px 16px; text-align:center; font-size:15px; font-weight:700; color:var(--ink-muted);">${escapeHtml(emptyMsg)}</div>`;
+    return `<div class="person-empty-box">${escapeHtml(emptyMsg)}</div>`;
   }
 
   return visible
@@ -1677,19 +1753,18 @@ function renderDetailPersonListHtml(col, lang, activeTab, query) {
       const paidPaise = (isPaid || isPartial) ? getPersonPaidPaise(col, p, idx) : 0;
       const remainingPaise = getPersonRemainingPaise(col, p, idx);
       const paidDiffers = isPaid && paidPaise !== sharePaise;
-      const showCustomAmount = p.customAmount || paidDiffers || (typeof p.amountPaise === 'number' && p.amountPaise !== col.amountPerPersonPaise);
-      const methodLabel =
-        p.method === 'online' ? t(lang, 'online') : t(lang, 'cash');
+      const methodKey = p.method === 'online' ? 'online' : 'cash';
+      const methodLabel = t(lang, methodKey);
       const curr = normalizeCurrency(col.currency);
-      const statusPart = isPaid
-        ? isJustPaid
-          ? `${methodLabel} · ${t(lang, 'justNow')}`
-          : methodLabel
+      const amountDisplay = paidDiffers
+        ? `${money(paidPaise, curr)} / ${money(sharePaise, curr)}`
+        : money(sharePaise, curr);
+      const statusText = isPaid
+        ? [isJustPaid ? t(lang, 'justNow') : '', p.note || ''].filter(Boolean).join(' · ')
         : isPartial
-          ? t(lang, 'partialProgress', { paid: money(paidPaise, curr), due: money(sharePaise, curr), left: money(remainingPaise, curr) })
-          : t(lang, 'pending');
-      const amountPart = paidDiffers ? `${money(paidPaise, curr)} / ${money(sharePaise, curr)}` : money(sharePaise, curr);
-      const subText = !isPartial && showCustomAmount ? `${amountPart} · ${statusPart}` : statusPart;
+          ? [t(lang, 'partialProgress', { paid: money(paidPaise, curr), due: money(sharePaise, curr), left: money(remainingPaise, curr) }), p.note || ''].filter(Boolean).join(' · ')
+          : [t(lang, 'pending'), p.note || ''].filter(Boolean).join(' · ');
+      const showMethodTag = isPaid || (isPartial && (p.method === 'cash' || p.method === 'online'));
 
       const nudgeMsg = buildNudgeMessage({
         collection: col,
@@ -1713,18 +1788,15 @@ function renderDetailPersonListHtml(col, lang, activeTab, query) {
             <div class="avatar-circle" style="background:${p.avatarColor};">
               ${escapeHtml(avatarInitial(p.name))}
             </div>
-            <div style="flex:1; min-width:0;">
-              <div style="font-size:17px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(p.name)}</div>
-              <div style="font-size:13px; color:${
-                isPaid
-                  ? isJustPaid
-                    ? 'var(--green-deep)'
-                    : 'var(--ink-muted)'
-                  : 'var(--pending-text)'
-              }; font-weight:${isPaid ? (isJustPaid ? '700' : '500') : '600'};">
-                ${escapeHtml(subText)}
+            <div class="person-row-content">
+              <div class="person-row-line1">
+                <span class="person-row-name">${escapeHtml(p.name)}</span>
+                <span class="person-row-amt">${escapeHtml(amountDisplay)}</span>
               </div>
-              ${p.note ? `<div style="font-size:12px; color:var(--ink-muted); font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:1px;">${escapeHtml(p.note)}</div>` : ''}
+              <div class="person-row-line2">
+                ${showMethodTag ? `<span class="method-tag ${methodKey}">${escapeHtml(methodLabel)}</span>` : ''}
+                ${statusText ? `<span class="person-row-sub ${isPaid ? (isJustPaid ? 'just-paid' : '') : 'pending'}">${escapeHtml(statusText)}</span>` : ''}
+              </div>
             </div>
             ${
               isPaid
@@ -1760,30 +1832,30 @@ function renderMoreSheet(col, lang) {
   const isInr = normalizeCurrency(col.currency) === 'INR';
   return `
     <div class="scrim" data-action="close-more-sheet">
-      <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:90dvh; overflow-y:auto;">
+      <div class="bottom-sheet sheet-scroll-plain" onclick="event.stopPropagation()">
         <div class="sheet-handle"></div>
-        <div style="font-size:20px; font-weight:800; margin-bottom:12px;">${t(lang, 'moreActions')}</div>
+        <div class="sheet-title">${t(lang, 'moreActions')}</div>
         <div class="more-menu-list">
           <button type="button" class="more-menu-item" data-action="more-qr-poster" data-id="${escapeHtml(col.id)}">
-            <span>📲</span><span>${t(lang, isInr ? 'qrPosterTitle' : 'paymentPosterTitle')}</span>
+            ${icon(isInr ? 'qr' : 'creditCard', { size: 20 })}<span>${t(lang, isInr ? 'qrPosterTitle' : 'paymentPosterTitle')}</span>
           </button>
           <button type="button" class="more-menu-item" data-action="open-share-card" data-id="${escapeHtml(col.id)}">
-            <span>🖼️</span><span>${t(lang, 'shareCardBtn')}</span>
+            ${icon('image', { size: 20 })}<span>${t(lang, 'shareCardBtn')}</span>
           </button>
           <button type="button" class="more-menu-item" data-action="reuse-group" data-id="${escapeHtml(col.id)}">
-            <span>🔁</span><span>${t(lang, 'reuseGroupBtn')} ⭐</span>
+            ${icon('repeat', { size: 20 })}<span style="flex:1;">${t(lang, 'reuseGroupBtn')}</span><span style="color:var(--pending-text); display:inline-flex;">${icon('star', { size: 16 })}</span>
           </button>
           <button type="button" class="more-menu-item" data-action="export-collection-csv" data-id="${escapeHtml(col.id)}">
-            <span>📥</span><span>${t(lang, 'exportCollectionCsv')} ⭐</span>
+            ${icon('download', { size: 20 })}<span style="flex:1;">${t(lang, 'exportCollectionCsv')}</span><span style="color:var(--pending-text); display:inline-flex;">${icon('star', { size: 16 })}</span>
           </button>
           <button type="button" class="more-menu-item" data-action="open-edit-collection" data-id="${escapeHtml(col.id)}">
-            <span>✏️</span><span>${t(lang, 'editCollectionBtn')}</span>
+            ${icon('edit', { size: 20 })}<span>${t(lang, 'editCollectionBtn')}</span>
           </button>
           <button type="button" class="more-menu-item" data-action="toggle-archive-collection" data-id="${escapeHtml(col.id)}">
-            <span>${col.status === 'archived' ? '📤' : '📦'}</span><span>${t(lang, col.status === 'archived' ? 'unarchiveCollection' : 'archiveCollection')}</span>
+            ${icon(col.status === 'archived' ? 'unarchive' : 'archive', { size: 20 })}<span>${t(lang, col.status === 'archived' ? 'unarchiveCollection' : 'archiveCollection')}</span>
           </button>
           <button type="button" class="more-menu-item danger" data-action="ask-delete-collection" data-id="${escapeHtml(col.id)}">
-            <span>🗑️</span><span>${t(lang, 'deleteCollection')}</span>
+            ${icon('trash', { size: 20 })}<span>${t(lang, 'deleteCollection')}</span>
           </button>
         </div>
         <button type="button" class="btn-secondary" data-action="close-more-sheet" style="margin-top:12px;">${t(lang, 'closeSheet')}</button>
@@ -1812,79 +1884,87 @@ function renderDetailScreen(collectionId) {
     <main class="screen" data-screen="detail" data-collection-id="${escapeHtml(col.id)}">
       <header class="header-row">
         <div class="header-left">
-          <button type="button" class="back-btn" data-action="go-home" aria-label="Back">←</button>
+          <button type="button" class="back-btn" data-action="go-home" aria-label="Back">${icon('back', { size: 20 })}</button>
           <h1 class="screen-title">${emoji} ${escapeHtml(col.title)}</h1>
         </div>
         <div class="header-right">
-          <button type="button" class="icon-btn" data-action="open-more-sheet" title="${t(lang, 'moreActions')}" aria-label="${t(lang, 'moreActions')}">⋯</button>
+          <button type="button" class="icon-btn" data-action="open-more-sheet" title="${t(lang, 'moreActions')}" aria-label="${t(lang, 'moreActions')}">${icon('more', { size: 20 })}</button>
         </div>
       </header>
 
-      <section class="ring-section">
-        <div
-          class="progress-ring"
-          style="background:conic-gradient(var(--green) 0% ${tally.percent}%, var(--ring-track) ${tally.percent}% 100%);"
-        >
-          <div class="progress-ring-inner">
-            <div style="font-size:14px; color:var(--ink-muted); font-weight:700;">${t(lang, 'collected')}</div>
-            <div style="font-size:34px; font-weight:800; color:var(--green); letter-spacing:-1px; line-height:1.1;">${collectedStr}</div>
-            <div style="font-size:15px; color:var(--ink-muted); font-weight:600;">${t(lang, 'ofAmount', { amount: totalStr })}</div>
+      <div class="detail-layout-grid">
+        <div class="detail-left-col">
+          ${(() => {
+            const kharcha = computeKharchaSummary(col);
+            return `
+          <section class="detail-summary-card">
+            <div class="summary-top-row">
+              <div class="summary-amount-block">
+                <div class="summary-kicker">${t(lang, 'collected')}</div>
+                <div class="summary-collected">${escapeHtml(collectedStr)}</div>
+                <div class="summary-of">${escapeHtml(t(lang, 'ofAmount', { amount: totalStr }))}</div>
+              </div>
+              <div class="summary-pct-pill">${tally.percent}%</div>
+            </div>
+
+            <div class="summary-progress-track" aria-hidden="true">
+              <div class="summary-progress-fill" style="width:${Math.max(0, Math.min(100, tally.percent))}%;"></div>
+            </div>
+
+            <div class="summary-chips-row">
+              <div class="summary-chip">${t(lang, 'paidChip', { count: tally.paidCount })}</div>
+              <div class="summary-chip">${t(lang, 'pendingChip', { count: tally.pendingCount })}</div>
+              ${col.deadline ? `<div class="summary-chip">${icon('calendar', { size: 14 })}<span>${escapeHtml(col.deadline)}</span></div>` : ''}
+            </div>
+
+            <div class="kharcha-strip" data-testid="kharcha-strip">
+              <div class="kharcha-mini-grid">
+                <div class="kharcha-mini-stat collected"><div class="k">${t(lang, 'collected')}</div><div class="v">${escapeHtml(money(kharcha.collectedPaise, curr))}</div></div>
+                <div class="kharcha-mini-stat spent"><div class="k">${t(lang, 'spent')}</div><div class="v">${escapeHtml(money(kharcha.spentPaise, curr))}</div></div>
+                <div class="kharcha-mini-stat balance ${kharcha.balancePaise < 0 ? 'negative' : ''}"><div class="k">${t(lang, 'balance')}</div><div class="v">${escapeHtml(money(kharcha.balancePaise, curr))}</div></div>
+              </div>
+              <button type="button" class="kharcha-strip-btn" data-action="open-expenses-sheet" data-id="${escapeHtml(col.id)}">
+                ${icon('wallet', { size: 18 })}<span>${t(lang, 'expensesTitle')} (${kharcha.expenseCount}) · + ${t(lang, 'addExpenseBtn')}</span>
+              </button>
+            </div>
+          </section>`;
+          })()}
+
+          <div class="detail-actions-bar" role="group" aria-label="Actions">
+            <button type="button" class="detail-action-btn wa" data-action="open-share-screen" data-id="${escapeHtml(col.id)}">
+              ${icon('message', { size: 18 })}<span>${t(lang, 'remindTitle')}</span>
+            </button>
+            <button type="button" class="detail-action-btn" data-action="open-hisaab-sheet" data-id="${escapeHtml(col.id)}">
+              ${icon('chart', { size: 18 })}<span>${t(lang, 'actionHisaab')}</span>
+            </button>
+            <button type="button" class="detail-action-btn" data-action="open-add-people">
+              ${icon('plus', { size: 18 })}<span>${t(lang, 'addPeople')}</span>
+            </button>
           </div>
         </div>
 
-        <div class="ring-chips">
-          <div class="chip-paid">${t(lang, 'paidChip', { count: tally.paidCount })}</div>
-          <div class="chip-pending">${t(lang, 'pendingChip', { count: tally.pendingCount })}</div>
-          ${col.deadline ? `<div class="chip-pending">📅 ${escapeHtml(col.deadline)}</div>` : ''}
+        <div class="detail-right-col">
+          <div class="filter-tabs" role="tablist" aria-label="Filter people">
+            <button type="button" class="filter-tab ${activeTab === 'pending' ? 'active' : ''}" role="tab" aria-selected="${activeTab === 'pending' ? 'true' : 'false'}" data-action="set-detail-tab" data-id="${escapeHtml(col.id)}" data-tab="pending">${t(lang, 'tabPendingCount', { count: tabCounts.pending })}</button>
+            <button type="button" class="filter-tab ${activeTab === 'paid' ? 'active' : ''}" role="tab" aria-selected="${activeTab === 'paid' ? 'true' : 'false'}" data-action="set-detail-tab" data-id="${escapeHtml(col.id)}" data-tab="paid">${t(lang, 'tabPaidCount', { count: tabCounts.paid })}</button>
+            <button type="button" class="filter-tab ${activeTab === 'all' ? 'active' : ''}" role="tab" aria-selected="${activeTab === 'all' ? 'true' : 'false'}" data-action="set-detail-tab" data-id="${escapeHtml(col.id)}" data-tab="all">${t(lang, 'tabAllCount', { count: tabCounts.all })}</button>
+          </div>
+
+          ${
+            showSearch
+              ? `
+            <div class="search-box">
+              <input id="detail-search-input" type="search" class="search-input" placeholder="${escapeHtml(t(lang, 'searchPeoplePlaceholder'))}" value="${escapeHtml(query)}" autocomplete="off" />
+              <button type="button" class="search-clear-btn" data-action="clear-detail-search" aria-label="${t(lang, 'closeSheet')}" style="display:${query ? 'grid' : 'none'};">${icon('close', { size: 16 })}</button>
+            </div>`
+              : ''
+          }
+
+          <section id="detail-person-list" class="person-list" aria-label="People">
+            ${renderDetailPersonListHtml(col, lang, activeTab, query)}
+          </section>
         </div>
-      </section>
-
-      ${(() => {
-        const kharcha = computeKharchaSummary(col);
-        return `
-      <section class="kharcha-card" data-testid="kharcha-strip">
-        <div class="kharcha-grid">
-          <div class="kharcha-stat collected"><div class="k">${t(lang, 'collected')}</div><div class="v">${escapeHtml(money(kharcha.collectedPaise, curr))}</div></div>
-          <div class="kharcha-stat spent"><div class="k">${t(lang, 'spent')}</div><div class="v">${escapeHtml(money(kharcha.spentPaise, curr))}</div></div>
-          <div class="kharcha-stat balance ${kharcha.balancePaise < 0 ? 'negative' : ''}"><div class="k">${t(lang, 'balance')}</div><div class="v">${escapeHtml(money(kharcha.balancePaise, curr))}</div></div>
-        </div>
-        <button type="button" class="kharcha-manage-btn" data-action="open-expenses-sheet" data-id="${escapeHtml(col.id)}">
-          <span>💸</span><span>${t(lang, 'expensesTitle')} (${kharcha.expenseCount}) · + ${t(lang, 'addExpenseBtn')}</span>
-        </button>
-      </section>`;
-      })()}
-
-      <div class="detail-actions-bar" role="group" aria-label="Actions">
-        <button type="button" class="detail-action-btn wa" data-action="open-share-screen" data-id="${escapeHtml(col.id)}">
-          <span>💬</span><span>${t(lang, 'remindTitle')}</span>
-        </button>
-        <button type="button" class="detail-action-btn" data-action="open-hisaab-sheet" data-id="${escapeHtml(col.id)}">
-          <span>📊</span><span>${t(lang, 'actionHisaab')}</span>
-        </button>
-        <button type="button" class="detail-action-btn" data-action="open-add-people">
-          <span>➕</span><span>${t(lang, 'addPeople')}</span>
-        </button>
       </div>
-
-      <div class="filter-tabs" role="tablist" aria-label="Filter people">
-        <button type="button" class="filter-tab ${activeTab === 'pending' ? 'active' : ''}" role="tab" aria-selected="${activeTab === 'pending' ? 'true' : 'false'}" data-action="set-detail-tab" data-id="${escapeHtml(col.id)}" data-tab="pending">${t(lang, 'tabPendingCount', { count: tabCounts.pending })}</button>
-        <button type="button" class="filter-tab ${activeTab === 'paid' ? 'active' : ''}" role="tab" aria-selected="${activeTab === 'paid' ? 'true' : 'false'}" data-action="set-detail-tab" data-id="${escapeHtml(col.id)}" data-tab="paid">${t(lang, 'tabPaidCount', { count: tabCounts.paid })}</button>
-        <button type="button" class="filter-tab ${activeTab === 'all' ? 'active' : ''}" role="tab" aria-selected="${activeTab === 'all' ? 'true' : 'false'}" data-action="set-detail-tab" data-id="${escapeHtml(col.id)}" data-tab="all">${t(lang, 'tabAllCount', { count: tabCounts.all })}</button>
-      </div>
-
-      ${
-        showSearch
-          ? `
-        <div class="search-box">
-          <input id="detail-search-input" type="search" class="search-input" placeholder="${escapeHtml(t(lang, 'searchPeoplePlaceholder'))}" value="${escapeHtml(query)}" autocomplete="off" />
-          <button type="button" class="search-clear-btn" data-action="clear-detail-search" aria-label="${t(lang, 'closeSheet')}" style="display:${query ? 'grid' : 'none'};">✕</button>
-        </div>`
-          : ''
-      }
-
-      <section id="detail-person-list" class="person-list" aria-label="People">
-        ${renderDetailPersonListHtml(col, lang, activeTab, query)}
-      </section>
 
       ${renderMoreSheet(col, lang)}
       ${renderExpensesSheet(col, lang)}
@@ -1909,15 +1989,15 @@ function renderQrPosterSheet(col, lang) {
   const isInr = normalizeCurrency(col.currency) === 'INR';
   return `
     <div class="scrim" data-action="close-qr-poster">
-      <div class="bottom-sheet" onclick="event.stopPropagation()" style="max-height:92dvh; overflow-y:auto;">
+      <div class="bottom-sheet sheet-scroll-plain" onclick="event.stopPropagation()">
         <div class="sheet-handle"></div>
-        <div style="font-size:20px; font-weight:800; margin-bottom:10px;">${t(lang, isInr ? 'qrPosterTitle' : 'paymentPosterTitle')}</div>
-        <canvas id="qr-poster-canvas" width="1080" height="1350" style="width:100%; max-width:340px; aspect-ratio:4/5; display:block; margin:0 auto 12px; border-radius:16px; border:1px solid var(--card-border);" aria-label="${t(lang, isInr ? 'qrPosterTitle' : 'paymentPosterTitle')}"></canvas>
-        ${appContext.qrPosterNotice ? `<div style="font-size:14px; color:var(--green-deep); font-weight:700; margin:6px 0;">${escapeHtml(appContext.qrPosterNotice)}</div>` : ''}
-        <button type="button" class="btn-wa" data-action="share-qr-poster" data-id="${escapeHtml(col.id)}" style="margin-top:8px;">
+        <div class="sheet-title">${t(lang, isInr ? 'qrPosterTitle' : 'paymentPosterTitle')}</div>
+        <canvas id="qr-poster-canvas" width="1080" height="1350" class="sheet-canvas-preview poster" aria-label="${t(lang, isInr ? 'qrPosterTitle' : 'paymentPosterTitle')}"></canvas>
+        ${appContext.qrPosterNotice ? `<div class="sheet-notice">${escapeHtml(appContext.qrPosterNotice)}</div>` : ''}
+        <button type="button" class="btn-wa mt-8" data-action="share-qr-poster" data-id="${escapeHtml(col.id)}">
           ${WHATSAPP_SVG}<span>${t(lang, isInr ? 'qrPosterShare' : 'paymentPosterShare')}</span>
         </button>
-        <button type="button" class="btn-secondary" data-action="close-qr-poster" style="margin-top:10px;">${t(lang, 'closeSheet')}</button>
+        <button type="button" class="btn-secondary mt-10" data-action="close-qr-poster">${t(lang, 'closeSheet')}</button>
       </div>
     </div>`;
 }
@@ -2038,172 +2118,178 @@ function renderShareScreen(collectionId) {
             data-action="back-to-detail"
             data-id="${escapeHtml(col.id)}"
             aria-label="Back"
-          >←</button>
+          >${icon('back', { size: 20 })}</button>
           <h1 class="screen-title">${t(lang, 'remindTitle')}</h1>
         </div>
       </header>
 
-      ${
-        pendingList.length > 0
-          ? `
-        <div class="pending-queue-strip" role="list" aria-label="Pending people queue">
-          ${pendingList
-            .map((p, i) => {
-              const isCurrent = !appContext.shareQueueDone && i === appContext.shareQueueIndex;
-              const isNudged = appContext.nudgedPersonIds.has(p.id);
-              return `
-              <button
-                type="button"
-                class="queue-person-chip ${isCurrent ? 'current' : ''} ${isNudged ? 'nudged' : ''}"
-                data-action="select-share-person"
-                data-index="${i}"
-              >
-                <span>${isNudged ? '✓' : `${i + 1}.`}</span>
-                <span>${escapeHtml(p.name.split(' ')[0])}</span>
-              </button>
-            `;
-            })
-            .join('')}
-        </div>
-      `
-          : ''
-      }
-
-      <div style="font-size:15px; font-weight:800; color:var(--ink-muted); margin-bottom:-6px;">
-        ${t(lang, 'messagePreview')}
-      </div>
-      <div class="wa-bubble-preview" data-testid="wa-message-preview">${escapeHtml(previewMsg)}</div>
-
-      ${
-        isInr
-          ? `
-      <div class="upi-qr-row">
-        <div class="upi-card">
-          <label for="share-vpa-input" style="font-size:13px; color:var(--ink-muted); font-weight:700;">
-            ${t(lang, 'upiId')}
-          </label>
-          <input
-            id="share-vpa-input"
-            type="text"
-            value="${escapeHtml(vpa)}"
-            placeholder="name@okaxis"
-            style="border:none; border-bottom:1.5px dashed var(--btn-border); background:transparent; font-size:18px; font-weight:800; color:var(--green-deep); width:100%; min-height:44px; outline:none; padding:4px 0;"
-          />
-          <button
-            type="button"
-            data-action="copy-vpa"
-            ${vpa.trim() ? '' : 'disabled'}
-            style="font-size:13px; color:var(--ink-muted); font-weight:700; text-align:left; min-height:44px; display:flex; align-items:center; opacity:${vpa.trim() ? '1' : '0.45'};"
-          >
-            ${appContext.copiedTarget === 'vpa' ? t(lang, 'copied') : t(lang, 'tapToCopy')}
-          </button>
-        </div>
-
-        <div class="qr-card">
+      <div class="share-layout-grid">
+        <div class="share-left-col">
           ${
-            hasValidVpa
-              ? `<button type="button" class="qr-box" data-action="open-qr-poster" data-testid="upi-qr-box" aria-label="${t(lang, 'qrTapEnlarge')}">${qrContentHtml}</button>`
-              : `<div class="qr-box" data-testid="upi-qr-box">${qrContentHtml}</div>`
-          }
-          <div style="font-size:12px; color:var(--ink-muted); font-weight:700; text-align:center;">
-            ${hasValidVpa ? t(lang, 'qrTapEnlarge') : t(lang, 'scanToPay')}
-          </div>
-        </div>
-      </div>
-
-      ${
-        hasValidVpa
-          ? `
-        <label style="display:flex; align-items:center; gap:10px; font-size:13px; font-weight:700; color:var(--ink-soft); padding:2px 4px; cursor:pointer;">
-          <input type="checkbox" data-action="toggle-qr-amount" ${appContext.qrIncludeAmount ? '' : 'checked'} style="width:20px; height:20px; flex-shrink:0;" />
-          <span>${t(lang, 'qrNoFixedAmount')}</span>
-        </label>
-      `
-          : ''
-      }`
-          : `
-      <div class="upi-card" data-testid="payment-details-card" style="gap:6px;">
-        <label for="share-payment-details-input" style="font-size:13px; color:var(--ink-muted); font-weight:700;">
-          ${t(lang, 'paymentDetailsTitle')}
-        </label>
-        <input
-          id="share-payment-details-input"
-          type="text"
-          maxlength="${MAX_PAYMENT_DETAILS_LENGTH}"
-          data-id="${escapeHtml(col.id)}"
-          value="${escapeHtml(payDetails)}"
-          placeholder="${escapeHtml(t(lang, 'paymentDetailsPlaceholder'))}"
-          style="border:none; border-bottom:1.5px dashed var(--btn-border); background:transparent; font-size:17px; font-weight:700; color:var(--green-deep); width:100%; min-height:44px; outline:none; padding:4px 0;"
-        />
-        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-          <button
-            type="button"
-            data-action="copy-payment-details"
-            data-id="${escapeHtml(col.id)}"
-            ${payDetails ? '' : 'disabled'}
-            style="font-size:13px; color:var(--ink-muted); font-weight:700; min-height:44px; display:flex; align-items:center; opacity:${payDetails ? '1' : '0.45'};"
-          >
-            ${appContext.copiedTarget === 'paymentDetails' ? t(lang, 'copied') : t(lang, 'tapToCopy')}
-          </button>
-          ${
-            payDetails
-              ? `<button type="button" class="copy-pill-btn" data-action="open-qr-poster">🖼️ ${t(lang, 'paymentPosterTitle')}</button>`
-              : `<span data-testid="payment-details-missing" style="font-size:12px; color:var(--pending-text); font-weight:700;">${t(lang, 'paymentDetailsMissing')}</span>`
-          }
-        </div>
-      </div>`
-      }
-
-      <div class="summary-link-card">
-        <span style="font-size:22px;">📋</span>
-        <div style="flex:1; min-width:0;">
-          <div style="font-size:13px; color:var(--link-text-soft); font-weight:700;">${t(lang, 'liveTally')}</div>
-          <div style="font-size:15px; font-weight:800; color:var(--link-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-            ${money(tally.collectedPaise, col.currency)} / ${money(tally.totalPaise, col.currency)} (${tally.paidCount}/${tally.totalCount} ✓)
-          </div>
-        </div>
-        <button type="button" class="copy-pill-btn" data-action="copy-summary">
-          ${appContext.copiedTarget === 'summary' ? t(lang, 'copied') : t(lang, 'copy')}
-        </button>
-      </div>
-
-      <div class="bottom-bar">
-        ${
-          currentPerson && !(allPendingNudged && appContext.shareQueueDone)
-            ? `
-          <button
-            type="button"
-            class="btn-wa"
-            data-action="send-next-pending"
-            data-id="${escapeHtml(col.id)}"
-          >
-            ${WHATSAPP_SVG}
-            <span>${t(lang, 'nextPendingPerson', {
-              name: currentPerson.name.split(' ')[0],
-              index: appContext.shareQueueIndex + 1,
-              total: pendingList.length
-            })}</span>
-          </button>
-        `
-            : `
-          ${
-            allPendingNudged
-              ? `<div style="background:var(--green-tint); color:var(--green-deep); font-size:16px; font-weight:800; text-align:center; padding:12px; border-radius:14px;">${t(lang, 'allPendingNudged')}</div>`
+            pendingList.length > 0
+              ? `
+            <div class="pending-queue-strip" role="list" aria-label="Pending people queue">
+              ${pendingList
+                .map((p, i) => {
+                  const isCurrent = !appContext.shareQueueDone && i === appContext.shareQueueIndex;
+                  const isNudged = appContext.nudgedPersonIds.has(p.id);
+                  return `
+                  <button
+                    type="button"
+                    class="queue-person-chip ${isCurrent ? 'current' : ''} ${isNudged ? 'nudged' : ''}"
+                    data-action="select-share-person"
+                    data-index="${i}"
+                  >
+                    <span>${isNudged ? '✓' : `${i + 1}.`}</span>
+                    <span>${escapeHtml(p.name.split(' ')[0])}</span>
+                  </button>
+                `;
+                })
+                .join('')}
+            </div>
+          `
               : ''
           }
-          <button
-            type="button"
-            class="btn-wa"
-            data-action="share-summary-wa"
-            data-id="${escapeHtml(col.id)}"
-          >
-            ${WHATSAPP_SVG}
-            <span>${t(lang, 'shareSummaryWa')}</span>
-          </button>
-        `
-        }
-        <div style="font-size:14px; color:var(--ink-muted); text-align:center; font-weight:600;">
-          ${t(lang, 'pendingBatchCaption', { count: pendingList.length })}
+
+          <div class="share-preview-label">
+            ${t(lang, 'messagePreview')}
+          </div>
+          <div class="wa-bubble-preview" data-testid="wa-message-preview">${escapeHtml(previewMsg)}</div>
+
+          <div class="bottom-bar">
+            ${
+              currentPerson && !(allPendingNudged && appContext.shareQueueDone)
+                ? `
+              <button
+                type="button"
+                class="btn-wa"
+                data-action="send-next-pending"
+                data-id="${escapeHtml(col.id)}"
+              >
+                ${WHATSAPP_SVG}
+                <span>${t(lang, 'nextPendingPerson', {
+                  name: currentPerson.name.split(' ')[0],
+                  index: appContext.shareQueueIndex + 1,
+                  total: pendingList.length
+                })}</span>
+              </button>
+            `
+                : `
+              ${
+                allPendingNudged
+                  ? `<div class="share-all-done">${t(lang, 'allPendingNudged')}</div>`
+                  : ''
+              }
+              <button
+                type="button"
+                class="btn-wa"
+                data-action="share-summary-wa"
+                data-id="${escapeHtml(col.id)}"
+              >
+                ${WHATSAPP_SVG}
+                <span>${t(lang, 'shareSummaryWa')}</span>
+              </button>
+            `
+            }
+            <div class="caption-muted">
+              ${t(lang, 'pendingBatchCaption', { count: pendingList.length })}
+            </div>
+          </div>
+        </div>
+
+        <div class="share-right-col">
+          ${
+            isInr
+              ? `
+          <div class="upi-qr-row">
+            <div class="upi-card">
+              <label for="share-vpa-input" class="field-stack">
+                ${t(lang, 'upiId')}
+              </label>
+              <input
+                id="share-vpa-input"
+                type="text"
+                class="share-inline-input"
+                value="${escapeHtml(vpa)}"
+                placeholder="name@okaxis"
+              />
+              <button
+                type="button"
+                class="share-copy-btn"
+                data-action="copy-vpa"
+                ${vpa.trim() ? '' : 'disabled'}
+              >
+                ${appContext.copiedTarget === 'vpa' ? t(lang, 'copied') : t(lang, 'tapToCopy')}
+              </button>
+            </div>
+
+            <div class="qr-card">
+              ${
+                hasValidVpa
+                  ? `<button type="button" class="qr-box" data-action="open-qr-poster" data-testid="upi-qr-box" aria-label="${t(lang, 'qrTapEnlarge')}">${qrContentHtml}</button>`
+                  : `<div class="qr-box" data-testid="upi-qr-box">${qrContentHtml}</div>`
+              }
+              <div style="font-size:12px; color:var(--ink-muted); font-weight:700; text-align:center;">
+                ${hasValidVpa ? t(lang, 'qrTapEnlarge') : t(lang, 'scanToPay')}
+              </div>
+            </div>
+          </div>
+
+          ${
+            hasValidVpa
+              ? `
+            <label class="qr-amount-toggle">
+              <input type="checkbox" data-action="toggle-qr-amount" ${appContext.qrIncludeAmount ? '' : 'checked'} style="width:20px; height:20px; flex-shrink:0;" />
+              <span>${t(lang, 'qrNoFixedAmount')}</span>
+            </label>
+          `
+              : ''
+          }`
+              : `
+          <div class="upi-card" data-testid="payment-details-card">
+            <label for="share-payment-details-input" class="field-stack">
+              ${t(lang, 'paymentDetailsTitle')}
+            </label>
+            <input
+              id="share-payment-details-input"
+              type="text"
+              class="share-inline-input"
+              maxlength="${MAX_PAYMENT_DETAILS_LENGTH}"
+              data-id="${escapeHtml(col.id)}"
+              value="${escapeHtml(payDetails)}"
+              placeholder="${escapeHtml(t(lang, 'paymentDetailsPlaceholder'))}"
+            />
+            <div class="flex-row-gap8" style="justify-content:space-between; flex-wrap:wrap;">
+              <button
+                type="button"
+                class="share-copy-btn"
+                data-action="copy-payment-details"
+                data-id="${escapeHtml(col.id)}"
+                ${payDetails ? '' : 'disabled'}
+              >
+                ${appContext.copiedTarget === 'paymentDetails' ? t(lang, 'copied') : t(lang, 'tapToCopy')}
+              </button>
+              ${
+                payDetails
+                  ? `<button type="button" class="copy-pill-btn" data-action="open-qr-poster" style="gap:6px;">${icon('image', { size: 16 })}<span>${t(lang, 'paymentPosterTitle')}</span></button>`
+                  : `<span data-testid="payment-details-missing" style="font-size:12px; color:var(--pending-text); font-weight:700;">${t(lang, 'paymentDetailsMissing')}</span>`
+              }
+            </div>
+          </div>`
+          }
+
+          <div class="summary-link-card">
+            <span style="color:var(--link-text); display:inline-flex;">${icon('clipboard', { size: 20 })}</span>
+            <div class="flex-1-min">
+              <div style="font-size:13px; color:var(--link-text-soft); font-weight:700;">${t(lang, 'liveTally')}</div>
+              <div style="font-size:15px; font-weight:800; color:var(--link-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-variant-numeric:tabular-nums;">
+                ${money(tally.collectedPaise, col.currency)} / ${money(tally.totalPaise, col.currency)} (${tally.paidCount}/${tally.totalCount} ✓)
+              </div>
+            </div>
+            <button type="button" class="copy-pill-btn" data-action="copy-summary">
+              ${appContext.copiedTarget === 'summary' ? t(lang, 'copied') : t(lang, 'copy')}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -2220,7 +2306,7 @@ function renderSettingsScreen() {
     <main class="screen" data-screen="settings">
       <header class="header-row">
         <div class="header-left">
-          <button type="button" class="back-btn" data-action="go-home" aria-label="Back">←</button>
+          <button type="button" class="back-btn" data-action="go-home" aria-label="Back">${icon('back', { size: 20 })}</button>
           <h1 class="screen-title">${t(lang, 'settings')}</h1>
         </div>
         <div class="header-right">
@@ -2232,7 +2318,7 @@ function renderSettingsScreen() {
         appContext.deferredInstallPrompt
           ? `
         <button type="button" class="btn-primary" data-action="trigger-install-pwa">
-          <span>📲</span>
+          ${icon('smartphone', { size: 20 })}
           <span>${t(lang, 'installApp')}</span>
         </button>
       `
@@ -2249,13 +2335,11 @@ function renderSettingsScreen() {
           : ''
       }
 
-      <section style="background:var(--card-white); border:1px solid var(--card-border); border-radius:20px; padding:16px; display:flex; flex-direction:column; gap:12px;">
-        <div style="font-size:16px; font-weight:800; color:var(--ink);">💳 ${t(lang, 'upiId')}</div>
+      <section class="settings-card">
+        <div class="settings-card-title">${icon('creditCard', { size: 18 })}<span>${t(lang, 'upiId')}</span></div>
 
-        <div style="display:flex; flex-direction:column; gap:4px;">
-          <label for="settings-payee-input" style="font-size:13px; font-weight:700; color:var(--ink-soft);">
-            ${t(lang, 'payeeNameLabel')}
-          </label>
+        <div class="field-stack">
+          <label for="settings-payee-input">${t(lang, 'payeeNameLabel')}</label>
           <input
             id="settings-payee-input"
             type="text"
@@ -2265,10 +2349,8 @@ function renderSettingsScreen() {
           />
         </div>
 
-        <div style="display:flex; flex-direction:column; gap:4px;">
-          <label for="settings-vpa-input" style="font-size:13px; font-weight:700; color:var(--ink-soft);">
-            ${t(lang, 'vpaLabel')}
-          </label>
+        <div class="field-stack">
+          <label for="settings-vpa-input">${t(lang, 'vpaLabel')}</label>
           <input
             id="settings-vpa-input"
             type="text"
@@ -2278,10 +2360,8 @@ function renderSettingsScreen() {
           />
         </div>
 
-        <div style="display:flex; flex-direction:column; gap:4px;">
-          <label for="settings-payment-details-input" style="font-size:13px; font-weight:700; color:var(--ink-soft);">
-            ${t(lang, 'paymentDetailsLabel')}
-          </label>
+        <div class="field-stack">
+          <label for="settings-payment-details-input">${t(lang, 'paymentDetailsLabel')}</label>
           <input
             id="settings-payment-details-input"
             type="text"
@@ -2298,27 +2378,27 @@ function renderSettingsScreen() {
         </button>
       </section>
 
-      <section style="background:var(--card-white); border:1px solid var(--card-border); border-radius:20px; padding:16px; display:flex; flex-direction:column; gap:10px;">
-        <div style="font-size:16px; font-weight:800; color:var(--ink);">🌍 ${t(lang, 'countryCodeTitle')}</div>
-        <p style="margin:0; font-size:13px; color:var(--ink-soft); font-weight:600; line-height:1.4;">${t(lang, 'countryCodeHint')}</p>
+      <section class="settings-card">
+        <div class="settings-card-title">${icon('globe', { size: 18 })}<span>${t(lang, 'countryCodeTitle')}</span></div>
+        <p class="settings-muted">${t(lang, 'countryCodeHint')}</p>
         <select id="settings-cc-select" class="text-input" style="min-height:48px;">
           ${COMMON_COUNTRY_CODES.map((c) => `<option value="${c.code}" ${normalizeCountryCode(s.defaultCountryCode) === c.code ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join('')}
         </select>
-        <div style="display:flex; gap:8px; align-items:center;">
+        <div class="flex-row-gap8">
           <span style="font-size:18px; font-weight:800; color:var(--ink-soft);">+</span>
           <input id="settings-cc-input" type="tel" inputmode="numeric" maxlength="4" class="text-input" style="min-height:48px; flex:1;" placeholder="${escapeHtml(t(lang, 'countryCodeCustomLabel'))}" value="${escapeHtml(normalizeCountryCode(s.defaultCountryCode))}" />
           <button type="button" class="btn-primary" style="width:auto; min-width:100px; min-height:48px; font-size:16px; padding:8px 16px;" data-action="save-cc-settings">${t(lang, 'save')}</button>
         </div>
       </section>
 
-      <section style="background:var(--card-white); border:1px solid var(--card-border); border-radius:20px; padding:16px; display:flex; flex-direction:column; gap:10px;">
+      <section class="settings-card">
         <button type="button" class="btn-secondary" data-action="export-backup">
-          <span>⬇️</span>
+          ${icon('download', { size: 18 })}
           <span>${t(lang, 'exportBackup')}</span>
         </button>
 
         <button type="button" class="btn-secondary" data-action="trigger-import-backup">
-          <span>⬆️</span>
+          ${icon('unarchive', { size: 18 })}
           <span>${t(lang, 'importBackup')}</span>
         </button>
         <input
@@ -2329,24 +2409,25 @@ function renderSettingsScreen() {
         />
 
         <button type="button" class="btn-secondary" data-action="export-csv">
-          <span>📊</span>
-          <span>${t(lang, 'exportCsv')} ⭐</span>
+          ${icon('chart', { size: 18 })}
+          <span>${t(lang, 'exportCsv')}</span>
+          <span style="color:var(--pending-text); display:inline-flex;">${icon('star', { size: 16 })}</span>
         </button>
       </section>
 
-      <section style="background:var(--card-white); border:1px solid var(--card-border); border-radius:20px; padding:16px; display:flex; flex-direction:column; gap:10px;">
-        <div style="font-size:16px; font-weight:800; color:var(--ink);">⭐ ${t(lang, 'proTitle')}</div>
+      <section class="settings-card">
+        <div class="settings-card-title">${icon('star', { size: 18 })}<span>${t(lang, 'proTitle')}</span></div>
         ${
           s.isPro
             ? `
           <div style="font-size:16px; font-weight:800; color:var(--green-deep);">${t(lang, 'proActive')}</div>
-          <label for="custom-template-input" style="font-size:13px; color:var(--ink-muted); font-weight:700;">${t(lang, 'customTemplateLabel')}</label>
+          <label for="custom-template-input" class="field-stack">${t(lang, 'customTemplateLabel')}</label>
           <textarea id="custom-template-input" rows="4" style="font: inherit; font-size:15px; border:1.5px solid var(--btn-border); border-radius:12px; padding:10px; background:var(--cream); resize:vertical;">${escapeHtml(s.customNudgeTemplate || '')}</textarea>
           <div style="font-size:12px; color:var(--ink-muted); font-weight:600;">${t(lang, 'customTemplateHint')}</div>`
             : `
-          <p style="margin:0; font-size:14px; color:var(--ink-soft); font-weight:600; line-height:1.45;">${t(lang, 'proDesc', { price: escapeHtml(appContext.proPrice || t(lang, 'pricePlay')) })}</p>
+          <p class="settings-muted">${t(lang, 'proDesc', { price: escapeHtml(appContext.proPrice || t(lang, 'pricePlay')) })}</p>
           <button type="button" class="btn-secondary" data-action="open-pro-sheet">
-            <span>⭐</span>
+            ${icon('star', { size: 18 })}
             <span>${appContext.billingAvailable ? (appContext.proPrice ? t(lang, 'buyPro', { price: escapeHtml(appContext.proPrice) }) : t(lang, 'buyProPlain')) : t(lang, 'proTitle')}</span>
           </button>`
         }
@@ -2354,32 +2435,32 @@ function renderSettingsScreen() {
 
       ${renderReminderSection(lang)}
 
-      <section style="background:var(--card-white); border:1px solid var(--card-border); border-radius:20px; padding:16px; display:flex; flex-direction:column; gap:10px;">
-        <div style="font-size:16px; font-weight:800; color:var(--ink);">🎨 ${t(lang, 'theme')}</div>
-        <div class="lang-toggle" role="group" aria-label="${t(lang, 'theme')}" style="width:100%; justify-content:stretch;">
+      <section class="settings-card">
+        <div class="settings-card-title">${icon('palette', { size: 18 })}<span>${t(lang, 'theme')}</span></div>
+        <div class="lang-toggle full-width-toggle" role="group" aria-label="${t(lang, 'theme')}">
           ${['light', 'dark', 'system'].map((th) => `
-            <button type="button" class="lang-seg ${(s.theme || 'system') === th ? 'active' : ''}" data-action="set-theme" data-theme="${th}" style="flex:1; min-height:44px; font-size:15px;">
-              ${th === 'light' ? '☀️ ' + t(lang, 'themeLight') : th === 'dark' ? '🌙 ' + t(lang, 'themeDark') : t(lang, 'themeSystem')}
+            <button type="button" class="lang-seg full-width-seg ${(s.theme || 'system') === th ? 'active' : ''}" data-action="set-theme" data-theme="${th}">
+              ${th === 'light' ? `${icon('sun', { size: 16 })}<span>${t(lang, 'themeLight')}</span>` : th === 'dark' ? `${icon('moon', { size: 16 })}<span>${t(lang, 'themeDark')}</span>` : `<span>${t(lang, 'themeSystem')}</span>`}
             </button>`).join('')}
         </div>
       </section>
 
-      <section style="background:var(--card-white); border:1px solid var(--card-border); border-radius:20px; padding:16px; display:flex; flex-direction:column; gap:10px;">
-        <div style="font-size:16px; font-weight:800; color:var(--ink);">🗑️ ${t(lang, 'dangerZone')}</div>
-        <p style="margin:0; font-size:14px; color:var(--ink-soft); font-weight:600; line-height:1.45;">${t(lang, 'wipeHint')}</p>
+      <section class="settings-card">
+        <div class="settings-card-title">${icon('trash', { size: 18 })}<span>${t(lang, 'dangerZone')}</span></div>
+        <p class="settings-muted">${t(lang, 'wipeHint')}</p>
         <button type="button" class="btn-secondary" data-action="ask-wipe-all" style="color:var(--danger);">
-          <span>🗑️</span><span>${t(lang, 'wipeAll')}</span>
+          ${icon('trash', { size: 18 })}<span>${t(lang, 'wipeAll')}</span>
         </button>
       </section>
 
-      <section style="background:var(--card-white); border:1px solid var(--card-border); border-radius:20px; padding:16px; display:flex; flex-direction:column; gap:6px;">
-        <div style="font-size:16px; font-weight:800; color:var(--ink);">🔒 ${t(lang, 'aboutTitle')} · v${APP_VERSION}</div>
-        <p style="margin:0; font-size:14px; color:var(--ink-soft); font-weight:600; line-height:1.45;">
+      <section class="settings-card">
+        <div class="settings-card-title">${icon('lock', { size: 18 })}<span>${t(lang, 'aboutTitle')} · v${APP_VERSION}</span></div>
+        <p class="settings-muted">
           ${t(lang, 'privacyNote')}
         </p>
         <a href="./privacy.html" target="_blank" rel="noopener" style="font-size:14px; font-weight:700; color:var(--green-deep); min-height:44px; display:inline-flex; align-items:center;">${t(lang, 'privacyPolicy')} →</a>
         <a id="btn-feedback" class="btn-secondary" href="${escapeHtml(feedbackHref(APP_VERSION, lang))}" style="text-decoration:none;">
-          <span>✉️</span><span>${t(lang, 'feedbackBtn')}</span>
+          ${icon('mail', { size: 18 })}<span>${t(lang, 'feedbackBtn')}</span>
         </a>
         <div style="font-size:12px; color:var(--ink-muted); font-weight:600;">${t(lang, 'feedbackNote', { email: FEEDBACK_EMAIL })}</div>
       </section>
@@ -2414,25 +2495,12 @@ export function renderApp() {
   if (appContext.qrPosterOpen) paintQrPosterPreview();
   if (appContext.hisaabSheet) paintHisaabPreview();
   if (appContext.receiptSheet) paintReceiptPreview();
+  if (appContext.proSheetOpen) paintProModalThumbs();
   scheduleReminderSync();
 }
 
 function handleNumpadInput(key) {
-  let cur = appContext.wizard.amountStr || '';
-  if (key === '⌫') {
-    cur = cur.slice(0, -1);
-  } else if (key === '00') {
-    if (cur && cur !== '0' && cur.length <= 5) {
-      cur += '00';
-    }
-  } else if (/^\d$/.test(key)) {
-    if (cur === '0') {
-      cur = key;
-    } else if (cur.length < 7) {
-      cur += key;
-    }
-  }
-  appContext.wizard.amountStr = cur || '0';
+  appContext.wizard.amountStr = applyNumpadKey(appContext.wizard.amountStr || '0', key);
   renderApp();
 }
 
@@ -4245,7 +4313,7 @@ async function boot() {
 
   window.addEventListener('keydown', (e) => {
     if (appContext.route.name === 'create' && appContext.wizard.step === 1) {
-      if (/^\d$/.test(e.key)) {
+      if (/^\d$/.test(e.key) || e.key === '.') {
         handleNumpadInput(e.key);
       } else if (e.key === 'Backspace') {
         handleNumpadInput('⌫');
