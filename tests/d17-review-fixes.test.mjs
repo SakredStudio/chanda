@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { setTimeout as pause } from 'node:timers/promises'; // the page helper's own setTimeout does not keep Node 22 running
 import { buyPro, proOwnership, isAndroidWebView, PRO_MISSING_KEY } from '../lib/billing.js';
 import { STORAGE_KEY, createInitialState, addCollection, keepChangedSamples, needsSampleClaim } from '../lib/store.js';
 import { DIGEST_CACHE, DIGEST_URL } from '../lib/notify.js';
@@ -80,7 +81,7 @@ test('a saved reminder left behind by an older version is cleared at the next st
   const cache = { put: async (k, v) => void store.set(k, v), match: async (k) => store.get(k), delete: async (k) => (removed.push(k), store.delete(k)) };
   const caches = { open: async (n) => (assert.equal(n, DIGEST_CACHE), cache), has: async () => true, delete: async (n) => (removed.push(n), store.clear(), true) };
   await openPage({ storage: started(), caches, registration: { periodicSync: { getTags: async () => [], unregister: async () => {}, register: async () => {} } }, notification: 'granted', hash: '#/settings' });
-  await new Promise((r) => setTimeout(r, 50));
+  await pause(50);
   assert.equal(store.size, 0, 'the saved reminder is gone');
 });
 
