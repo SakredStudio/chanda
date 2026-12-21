@@ -2,7 +2,7 @@
 
 // Cache-first shell: installed phones only pick up a new release when this name changes.
 // BUMP THIS ON EVERY DEPLOY (v4 = 2026-10-24 delete/add people/wipe/dark theme).
-const CACHE_NAME = 'chanda-shell-v22'; // v21 = 2026-12-09 iPhone Add to Home Screen hint (ios-hint.js); v18 = 2026-12-06 archived collections count in the free limit, 1 person, Home title wraps, New Collection stays in view
+const CACHE_NAME = 'chanda-shell-v23'; // v23 = 2026-12-21 D17: a paid purchase never shows as failed, Restore tells no purchase from no answer, Delete all data clears reminders and keeps Pro, the Chrome note in a WebView, samples become real when renamed or extended; v21 = 2026-12-09 iPhone Add to Home Screen hint (ios-hint.js); v18 = 2026-12-06 archived collections count in the free limit, 1 person, Home title wraps, New Collection stays in view
 // (v10 = 2026-11-26 progress picture, feedback + what's new, organiser reminder)
 // (v9 = 2026-11-25 rating card (lib/nudges.js), share tags)
 
@@ -63,7 +63,7 @@ const APP_SHELL_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL_ASSETS))
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL_ASSETS.map((u) => new Request(u, { cache: 'reload' }))))
   );
   self.skipWaiting();
 });

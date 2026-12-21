@@ -28,7 +28,7 @@ test('store: deleteCollection removes it and its people mirror; wipeAllData clea
   state = wipeAllData(state, st);
   assert.equal(state.collections.length, 0);
   assert.equal(state.settings.vpa, '');
-  assert.equal(state.settings.isPro, false);
+  assert.equal(state.settings.isPro, true); // D17 6b: Pro is a purchase, not data, so the wipe keeps it
   assert.equal(state.settings.lang, 'hi');
   assert.equal(state.settings.theme, 'dark');
   assert.ok(st.map.get(STORAGE_KEY).includes('"theme":"dark"'));

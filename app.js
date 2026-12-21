@@ -14,6 +14,10 @@ import {
   addPeopleToCollection,
   duplicateGroupForNewCollection,
   wipeAllData,
+  removeChandaKeys,
+  needsSampleClaim,
+  claimSample,
+  keepChangedSamples,
   canCreateCollection,
   getCountedCollectionsCount,
   FREE_COLLECTION_LIMIT,
@@ -76,12 +80,12 @@ import { isValidVpa, build as buildUpiUri, renderQrSvg, drawQrPosterToCanvas, dr
 import {
   isPlayBillingAvailable,
   getProPrice,
-  hasProPurchase,
   proOwnership,
   proRevokeStep,
   PRO_MISSING_KEY,
   buyPro,
   hasPlayBridge,
+  isAndroidWebView,
   acknowledgeOwned,
   shouldAutoRetryBilling
 } from './lib/billing.js';
@@ -283,6 +287,46 @@ function openProModal(reason = '') {
   renderApp();
 }
 
+/** Turn a sample into a real collection (D17, review B1). Returns its new id, or null after opening the Pro
+ *  sheet when no free place is left (then nothing has changed). */
+function claimSampleOrAskPro(collectionId) {
+  try {
+    const { state, id } = claimSample(appContext.state, collectionId);
+    appContext.state = state;
+    if (id !== collectionId) {
+      // Undo would bring back the ledger from before the claim, and what is added next would be lost with it.
+      clearUndo();
+      if (appContext.undoToast && appContext.undoToast.timerId) clearTimeout(appContext.undoToast.timerId);
+      appContext.undoToast = null;
+    }
+    return id;
+  } catch (e) {
+    if (e && e.code === 'PRO_LIMIT_REACHED') {
+      openProModal('sample');
+      return null;
+    }
+    throw e;
+  }
+}
+
+/** Pro was just turned on: save it, and forget earlier "no purchase" answers from before the purchase (they would
+ *  count towards switching Pro off). A phone that cannot save just now (storage full or blocked) has Pro for this
+ *  visit, and the next start gets it back from Google Play's purchase list. */
+function turnProOn() {
+  try {
+    appContext.state = updateSettings(appContext.state, { isPro: true });
+  } catch {
+    appContext.state = { ...appContext.state, settings: { ...appContext.state.settings, isPro: true } };
+  }
+  try { localStorage.removeItem(PRO_MISSING_KEY); } catch { /* storage blocked */ }
+}
+
+/** After a sample became real its id changed: keep the detail screen on it. */
+function followClaimedCollection(id) {
+  if (appContext.route.name === 'detail' && appContext.route.params.id !== id) navigate(`#detail/${id}`);
+  else renderApp();
+}
+
 /** Shared Play Billing CTA block used by Pro modal and live Hisaab/Receipt previews. */
 function renderBillingActionBlock(lang, { ctaKey = 'unlockCta', ctaPlainKey = 'unlockCtaPlain', showOneTimeLine = true } = {}) {
   const noticeHtml = appContext.billingNotice
@@ -308,6 +352,14 @@ function renderBillingActionBlock(lang, { ctaKey = 'unlockCta', ctaPlainKey = 'u
       <button type="button" class="btn-secondary" data-action="restore-pro" style="margin-top:10px;" ${appContext.billingBusy ? 'disabled' : ''}>
         ${t(lang, 'restorePro')}
       </button>`;
+  }
+  // The Play app on a phone without a usable Chrome runs in a plain WebView, which has no billing bridge:
+  // say what is needed, never "open the Play app" (the user is already in it).
+  if (typeof navigator !== 'undefined' && isAndroidWebView(navigator.userAgent)) {
+    return `
+      ${noticeHtml}${reasonHtml}
+      <p style="font-size:14px; color:var(--ink-muted); margin:0 0 10px; font-weight:600;">${t(lang, 'proNeedsChrome')}</p>
+      ${subNote}`;
   }
   if (appContext.inPlayApp) {
     return `
@@ -1145,8 +1197,8 @@ function renderProModal(lang) {
           ${benefits.map((b) => `<li class="pro-benefit-item"><span class="pro-benefit-check">${icon('check', { size: 16 })}</span><span>${escapeHtml(b)}</span></li>`).join('')}
         </ul>
         ${
-          appContext.proSheetReason === 'limit' && !appContext.state.settings.isPro
-            ? `<p data-pro-limit-note class="pro-limit-note">${t(lang, 'proLimitNote', { limit: FREE_COLLECTION_LIMIT })}</p>`
+          (appContext.proSheetReason === 'limit' || appContext.proSheetReason === 'sample') && !appContext.state.settings.isPro
+            ? `${appContext.proSheetReason === 'sample' ? `<p data-sample-claim-note class="pro-limit-note">${t(lang, 'sampleClaimNote')}</p>` : ''}<p data-pro-limit-note class="pro-limit-note">${t(lang, 'proLimitNote', { limit: FREE_COLLECTION_LIMIT })}</p>`
             : ''
         }
         ${renderBillingActionBlock(lang, { ctaKey: 'buyPro', ctaPlainKey: 'buyProPlain', showOneTimeLine: true })}
@@ -3050,17 +3102,22 @@ function bindEvents(root) {
       appContext.billingBusy = true;
       appContext.billingNotice = '';
       renderApp();
+      let bought = false;
       try {
         appContext.billingReason = '';
         await buyPro();
-        appContext.state = updateSettings(appContext.state, { isPro: true });
-        appContext.billingNotice = t(lang, 'proActive');
-        trackPulseEvent(PULSE_EVENTS.PURCHASE_OK);
+        bought = true;
       } catch (e) {
         const cancelled = e && e.code === 'cancelled';
         appContext.billingNotice = t(lang, cancelled ? 'purchaseCancelled' : 'purchaseFailed');
         // Say what Google Play answered, so a failure is never a blank "try again".
         appContext.billingReason = cancelled ? '' : t(lang, 'purchaseReason', { reason: String((e && e.reason) || (e && e.code) || 'Error') });
+      }
+      if (bought) {
+        // Google Play returned the purchase. Nothing from here on may show the buyer a failure.
+        turnProOn();
+        appContext.billingNotice = t(lang, 'proActive');
+        trackPulseEvent(PULSE_EVENTS.PURCHASE_OK);
       }
       appContext.billingBusy = false;
       renderApp();
@@ -3073,13 +3130,15 @@ function bindEvents(root) {
       const lang = getLang();
       appContext.billingBusy = true;
       renderApp();
-      const owned = await hasProPurchase();
-      if (owned) {
+      // 'owned', 'none' (Play answered: no purchase) or 'unknown' (Play did not answer): never call a
+      // missing answer "no purchase", or a buyer on a weak connection thinks the purchase is lost.
+      const ownership = await proOwnership();
+      if (ownership === 'owned') {
         acknowledgeOwned().catch(() => {});
-        appContext.state = updateSettings(appContext.state, { isPro: true });
+        turnProOn();
         appContext.billingNotice = t(lang, 'proActive');
       } else {
-        appContext.billingNotice = t(lang, 'noPurchaseFound');
+        appContext.billingNotice = t(lang, ownership === 'none' ? 'noPurchaseFound' : 'playNoAnswer');
       }
       appContext.billingBusy = false;
       renderApp();
@@ -3308,8 +3367,16 @@ function bindEvents(root) {
       e.preventDefault();
       const ec = appContext.editCollectionSheet;
       if (!ec) return;
-      const col = (appContext.state.collections || []).find((c) => c.id === ec.collectionId);
+      let col = (appContext.state.collections || []).find((c) => c.id === ec.collectionId);
       if (!col) return;
+      // A new name turns a sample into a real collection first (D17, review B1); with no free place, nothing changes.
+      const newTitle = String(ec.title || '').trim();
+      if (newTitle && newTitle !== col.title && needsSampleClaim(col)) {
+        const claimed = claimSampleOrAskPro(col.id);
+        if (!claimed) return;
+        ec.collectionId = claimed;
+        col = (appContext.state.collections || []).find((c) => c.id === claimed);
+      }
       const payload = {
         collectionId: ec.collectionId,
         title: ec.title,
@@ -3332,7 +3399,7 @@ function bindEvents(root) {
       }
       appContext.state = editCollection(appContext.state, payload);
       appContext.editCollectionSheet = null;
-      renderApp();
+      followClaimedCollection(col.id);
     });
   }
 
@@ -3444,7 +3511,12 @@ function bindEvents(root) {
         navigate('#home');
       } else if (c.kind === 'wipe') {
         appContext.state = wipeAllData(appContext.state);
+        // This visit's chanda.* notes too (who was nudged), but not where the app runs (inside the Play app).
+        try { removeChandaKeys(sessionStorage, ['chanda.inPlayApp']); } catch { /* no sessionStorage */ }
         clearUndo();
+        // The reminder is off now: clear the snapshot the service worker reads, the periodic notification
+        // and the in-app timer, so no notification is ever built from the deleted collections.
+        syncReminders().catch(() => {});
         appContext.settingsNotice = t(lang, 'wipeDone');
         applyTheme();
         navigate('#settings');
@@ -3551,13 +3623,20 @@ function bindEvents(root) {
   });
   root.querySelectorAll('[data-action="save-add-people"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-id');
+      let id = btn.getAttribute('data-id');
       const people = appContext.addDraft.people;
       if (!people.length) return;
+      // A new person turns a sample into a real collection first (D17, review B1); with no free place, nothing changes.
+      const col = (appContext.state.collections || []).find((c) => c.id === id);
+      if (col && needsSampleClaim(col)) {
+        const claimed = claimSampleOrAskPro(id);
+        if (!claimed) return;
+        id = claimed;
+      }
       appContext.state = addPeopleToCollection(appContext.state, id, people);
       appContext.addPeopleOpen = false;
       appContext.addDraft = { name: '', phone: '', people: [], message: '' };
-      renderApp();
+      followClaimedCollection(id);
     });
   });
 
@@ -4228,6 +4307,7 @@ function bindEvents(root) {
         const text = await file.text();
         if (window.confirm(t(lang, 'importConfirm'))) {
           appContext.state = importBackupJson(text, undefined, { isPro: appContext.state.settings.isPro });
+          keepSamplesChangedBefore();
           appContext.settingsNotice = t(lang, 'importSuccess');
           renderApp();
         }
@@ -4261,9 +4341,24 @@ function bindEvents(root) {
   });
 }
 
+/** The titles samples are seeded with, in every language (to know a sample renamed before D17). */
+function samplePresetTitles() {
+  return SUPPORTED_LANGS.flatMap((l) => ['preset_gift', 'preset_festival', 'preset_trip'].map((k) => t(l, k)));
+}
+
+/** Samples renamed or extended before D17 stay as they are and stay usable (marked kept). Never blocks a start. */
+function keepSamplesChangedBefore() {
+  try {
+    appContext.state = keepChangedSamples(appContext.state, samplePresetTitles());
+  } catch {
+    /* storage blocked: asked again on the next start */
+  }
+}
+
 async function boot() {
   await initI18n();
   appContext.state = loadState();
+  keepSamplesChangedBefore();
   // First-run guess only: never silently override after the user has picked language or confirmed country code
   if (
     !appContext.state.settings.hasPickedLang &&
@@ -4344,7 +4439,8 @@ async function initReminders() {
   try {
     const reg = 'serviceWorker' in navigator ? await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(null), 3000))]) : null;
     appContext.notifyCap = await canNotify({ registration: reg, inPlayApp: appContext.inPlayApp });
-    if (appContext.state.settings.reminderEnabled) await syncReminders();
+    // Also when the reminder is off: a phone wiped by an older version may still hold a saved reminder. This clears it.
+    await syncReminders();
     renderApp();
   } catch {
     appContext.notifyCap = null;
