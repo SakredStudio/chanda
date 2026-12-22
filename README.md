@@ -55,6 +55,8 @@ node --test projects/chanda-collector/app/tests/*.test.mjs
 
 `sw.js` is cache-first. Phones that already installed the app keep serving the old shell until `CACHE_NAME` in `sw.js` changes, so bump it (`chanda-shell-v3`, `-v4`, ...) in every commit that is deployed.
 
+Then run `node tests/stamp-sw.mjs` (from `app`) after the last file change. A phone saves a version only when every file matches its fingerprint in `sw.js`, so with old fingerprints no phone would take the release. A test fails when they are out of date.
+
 ## Review log
 
 - 2026-10-23 Claude review of the Antigravity build: fixed `fonts/mukta.css` (URLs resolved to `fonts/fonts/`, so Mukta never loaded); removed the hard-coded `rahul@okaxis` fallback UPI ID from the share screen, nudge message and copy button (an organizer with no UPI ID set now sees a "add your UPI ID" prompt and no QR); added `privacy.html`; bumped the service-worker cache to v2.
